@@ -1,0 +1,532 @@
+<script>
+'use strict';
+/* =====================================================================
+   Paparan ADMIN: Dashboard, Tempahan, Bilik, Pengguna, Lain-lain,
+   Sekatan, Laporan, Audit Log, Backup & Restore, Tetapan.
+   Semua kawalan akses sebenar dibuat di backend.
+   ===================================================================== */
+
+// ------------------------------------------------------------------ Dashboard
+VIEWS.dashboard = function () {
+  call('admin.dashboard').then(function (d) {
+    setBell(d.unread);
+    cacheBookings(d.todayList); cacheBookings(d.recent);
+    const s = d.stats;
+    setMain('<div class="page-head"><div><h1>Dashboard</h1><p class="muted">' + esc(dmyLong(d.today)) + '</p></div>' +
+      '<div class="btn-row"><button class="btn" data-act="go" data-view="book">' + ICON.plus + 'Tempahan baharu</button></div></div>' +
+      (d.lastBackupStatus === 'FAILED' ? noticeHtml('bad', 'Backup terakhir gagal. Semak modul Backup & Restore.') : '') +
+      (s.pendingUsers ? noticeHtml('info', s.pendingUsers + ' akaun belum mengesahkan emel.') : '') +
+      '<div class="stats"><div class="stat feature"><div class="num">' + s.todayBookings + '</div><div class="lbl">Tempahan hari ini</div></div>' +
+      '<div class="stat"><div class="num">' + s.activeRooms + '</div><div class="lbl">Bilik aktif</div></div>' +
+      '<div class="stat"><div class="num">' + s.upcoming + '</div><div class="lbl">Tempahan akan datang</div></div>' +
+      '<div class="stat"><div class="num">' + s.thisMonth + '</div><div class="lbl">Tempahan bulan ini</div></div></div>' +
+      '<div class="grid-2" style="gap:1rem;align-items:start"><div class="card"><div class="card-title"><h2>Jadual hari ini</h2></div>' +
+      (d.todayList.length ? '<div class="list">' + d.todayList.map(bookingRow).join('') + '</div>' : emptyHtml('Tiada tempahan hari ini.', 'cal')) + '</div>' +
+      '<div class="card"><div class="card-title"><h2>Tempahan terkini</h2><button class="btn sm ghost" data-act="go" data-view="abookings">Semua</button></div>' +
+      (d.recent.length ? '<div class="list">' + d.recent.map(bookingRow).join('') + '</div>' : emptyHtml('Belum ada tempahan.', 'list')) + '</div></div>' +
+      '<p class="small muted mt">Backup terakhir: ' + esc(d.lastBackupAt ? dtShow(d.lastBackupAt) : 'belum ada') + '</p>');
+  }).catch(function (e) { setMain(errorHtml(e.error, 'retryView')); });
+};
+
+// ------------------------------------------------------------------ Semua tempahan
+const AB = { from: '', to: '', roomId: '', status: 'CONFIRMED', q: '', rooms: null };
+VIEWS.abookings = function () {
+  if (!AB.from) AB.from = today();
+  const roomsP = AB.rooms ? Promise.resolve(AB.rooms) : call('rooms.listAll').then(function (r) { AB.rooms = r; return r; });
+  roomsP.then(function (rooms) {
+    setMain('<div class="page-head"><div><h1>Tempahan</h1><p class="muted">Semua tempahan sekolah.</p></div>' +
+      '<button class="btn" data-act="go" data-view="book">' + ICON.plus + 'Tempahan baharu</button></div>' +
+      '<form class="filters" data-form="abFilter">' +
+      field('from', 'Dari', { type: 'date', value: AB.from }) + field('to', 'Hingga', { type: 'date', value: AB.to }) +
+      '<label class="field"><span>Bilik</span><select class="input" name="roomId"><option value="">Semua bilik</option>' +
+      rooms.map(function (r) { return '<option value="' + esc(r.roomId) + '"' + (AB.roomId === r.roomId ? ' selected' : '') + '>' + esc(r.name) + '</option>'; }).join('') + '</select></label>' +
+      '<label class="field"><span>Status</span><select class="input" name="status"><option value="">Semua</option><option value="CONFIRMED"' + (AB.status === 'CONFIRMED' ? ' selected' : '') +
+      '>Disahkan</option><option value="CANCELLED"' + (AB.status === 'CANCELLED' ? ' selected' : '') + '>Dibatalkan</option></select></label>' +
+      '<label class="field"><span>Carian</span><div class="row" style="flex-wrap:nowrap"><input class="input" name="q" value="' + esc(AB.q) + '" placeholder="Program / pemohon">' +
+      '<button class="btn" type="submit" aria-label="Tapis">' + ICON.search + '</button></div></label></form><div id="ab-list">' + loadingHtml() + '</div>');
+    loadAdminBookings();
+  }).catch(function (e) { setMain(errorHtml(e.error, 'retryView')); });
+};
+function loadAdminBookings() {
+  call('admin.bookings', { from: AB.from, to: AB.to, roomId: AB.roomId, status: AB.status, q: AB.q }).then(function (r) {
+    cacheBookings(r.items);
+    const el = document.getElementById('ab-list');
+    if (!el) return;
+    el.innerHTML = '<p class="small muted">' + r.total + ' rekod' + (r.total > r.items.length ? ' (300 pertama dipaparkan)' : '') + '</p>' +
+      (r.items.length ? '<div class="cards">' + r.items.map(function (b) { return bookingCard(b, { showApplicant: true }); }).join('') + '</div>' : emptyHtml('Tiada tempahan sepadan.', 'list'));
+  }).catch(function (e) { const el = document.getElementById('ab-list'); if (el) el.innerHTML = errorHtml(e.error); });
+}
+FORMS.abFilter = function (v) { AB.from = v.from; AB.to = v.to; AB.roomId = v.roomId; AB.status = v.status; AB.q = v.q; loadAdminBookings(); };
+
+// ------------------------------------------------------------------ Bilik
+let ROOMS = [];
+VIEWS.rooms = function () {
+  call('rooms.listAll').then(function (rooms) {
+    ROOMS = rooms; AB.rooms = rooms;
+    setMain('<div class="page-head"><div><h1>Bilik</h1><p class="muted">' + rooms.filter(function (r) { return r.status === 'ACTIVE'; }).length + ' aktif daripada ' + rooms.length + ' bilik.</p></div>' +
+      '<button class="btn" data-act="roomEdit">' + ICON.plus + 'Tambah bilik</button></div>' +
+      (rooms.length ? '<div class="cards">' + rooms.map(function (r) {
+        return '<article class="bcard' + (r.status === 'ACTIVE' ? '' : ' cancelled') + '"><div class="row between" style="flex-wrap:nowrap"><div class="grow"><div style="font-weight:750">' + esc(r.name) +
+          '</div><div class="small muted">' + esc([r.location, r.capacity ? r.capacity + ' orang' : ''].filter(String).join(' · ') || '—') + '</div></div>' +
+          (r.status === 'ACTIVE' ? '<span class="chip ok">Aktif</span>' : '<span class="chip">Tidak aktif</span>') + '</div>' +
+          (r.facilities.length ? '<div class="row" style="gap:.3rem">' + r.facilities.map(function (f) { return '<span class="chip">' + esc(f) + '</span>'; }).join('') + '</div>' : '') +
+          '<div class="actions"><button class="btn sm ghost" data-act="roomEdit" data-id="' + esc(r.roomId) + '">' + ICON.edit + 'Edit</button>' +
+          (r.hasImage ? '<button class="btn sm ghost" data-act="roomImage" data-id="' + esc(r.roomId) + '">' + ICON.image + 'Gambar</button>' : '') +
+          '<button class="btn sm ' + (r.status === 'ACTIVE' ? 'ghost' : '') + '" data-act="roomToggle" data-id="' + esc(r.roomId) + '">' + (r.status === 'ACTIVE' ? 'Nyahaktif' : 'Aktifkan') + '</button></div></article>';
+      }).join('') + '</div>' : emptyHtml('Belum ada bilik. Tambah bilik pertama.', 'door')));
+  }).catch(function (e) { setMain(errorHtml(e.error, 'retryView')); });
+};
+let ROOM_IMG = null;
+ACT.roomEdit = function (d) {
+  const r = ROOMS.filter(function (x) { return x.roomId === d.id; })[0] || { facilities: [], status: 'ACTIVE' };
+  ROOM_IMG = null;
+  const facs = (S.config.facilities || []).slice();
+  r.facilities.forEach(function (f) { if (facs.indexOf(f) < 0) facs.push(f); });
+  openModal({
+    title: r.roomId ? 'Edit bilik' : 'Tambah bilik',
+    body: '<form data-form="roomSave" id="room-form" novalidate><input type="hidden" name="roomId" value="' + esc(r.roomId || '') + '">' +
+      field('name', 'Nama bilik', { required: true, max: 100, value: r.name }) +
+      '<div class="grid-2">' + field('location', 'Lokasi', { max: 150, value: r.location }) + field('capacity', 'Kapasiti', { type: 'number', min: 0, value: r.capacity, inputmode: 'numeric' }) + '</div>' +
+      '<div class="field"><span>Kemudahan</span><div class="checks">' + facs.map(function (f) {
+        return '<label class="check"><input type="checkbox" name="facilities[]" value="' + esc(f) + '"' + (r.facilities.indexOf(f) >= 0 ? ' checked' : '') + '> ' + esc(f) + '</label>';
+      }).join('') + '</div></div>' +
+      field('extraFacilities', 'Kemudahan lain (pisahkan dengan koma)', { max: 200 }) +
+      '<label class="field"><span>Gambar bilik (pilihan, maks. 2 MB)</span><input class="input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-change="roomImg"></label>' +
+      (r.hasImage ? '<label class="check"><input type="checkbox" name="removeImage"> Buang gambar sedia ada</label>' : '') +
+      '<label class="check"><input type="checkbox" name="active"' + (r.status === 'ACTIVE' ? ' checked' : '') + '> Bilik aktif (boleh ditempah)</label></form>',
+    footer: '<button class="btn ghost" data-act="closeModal">Batal</button><button class="btn" data-act="roomSaveBtn">Simpan</button>'
+  });
+};
+CHANGE.roomImg = function (el) { readImageFile(el, 2 * 1024 * 1024).then(function (img) { ROOM_IMG = img; }).catch(function (e) { el.value = ''; toastErr(e); }); };
+ACT.roomSaveBtn = function (d, btn) { FORMS.roomSave(formData(document.getElementById('room-form')), null, btn); };
+FORMS.roomSave = function (v, f, btn) {
+  const facilities = (v.facilities || []).concat(String(v.extraFacilities || '').split(',').map(function (x) { return x.trim(); }).filter(String));
+  const payload = {
+    roomId: v.roomId, name: v.name, location: v.location, capacity: v.capacity, facilities: facilities,
+    status: v.active ? 'ACTIVE' : 'INACTIVE', removeImage: !!v.removeImage,
+    image: ROOM_IMG ? { name: ROOM_IMG.name, mimeType: ROOM_IMG.mimeType, base64: ROOM_IMG.base64 } : null
+  };
+  busy(btn, call('rooms.save', payload)).then(function () { closeModal(); toast('Bilik disimpan.'); AB.rooms = null; VIEWS.rooms(); }).catch(toastErr);
+};
+ACT.roomToggle = function (d) {
+  const r = ROOMS.filter(function (x) { return x.roomId === d.id; })[0];
+  const toActive = r.status !== 'ACTIVE';
+  confirmDialog(toActive ? 'Aktifkan bilik' : 'Nyahaktif bilik',
+    toActive ? 'Aktifkan ' + r.name + '? Bilik boleh ditempah semula.' : 'Nyahaktif ' + r.name + '? Tempahan baharu tidak dibenarkan. Tempahan sedia ada dan sejarah dikekalkan.',
+    { danger: !toActive, okLabel: toActive ? 'Aktifkan' : 'Nyahaktif' }).then(function (ok) {
+    if (!ok) return;
+    call('rooms.setStatus', { roomId: r.roomId, status: toActive ? 'ACTIVE' : 'INACTIVE' }).then(function (res) {
+      toast(toActive ? 'Bilik diaktifkan.' : 'Bilik dinyahaktifkan.' + (res.upcomingBookings ? ' Ada ' + res.upcomingBookings + ' tempahan akan datang untuk bilik ini — semak di modul Tempahan.' : ''));
+      AB.rooms = null; VIEWS.rooms();
+    }).catch(toastErr);
+  });
+};
+
+// ------------------------------------------------------------------ Pengguna
+const UF = { q: '', status: '', role: '' };
+VIEWS.users = function () {
+  setMain('<div class="page-head"><div><h1>Pengguna</h1><p class="muted">Urus akaun guru, staf dan AKP.</p></div>' +
+    '<button class="btn" data-act="userCreate">' + ICON.plus + 'Cipta akaun</button></div>' +
+    '<form class="filters" data-form="userFilter"><label class="field" style="grid-column:1/-1"><span>Carian</span><div class="row" style="flex-wrap:nowrap"><input class="input" name="q" value="' + esc(UF.q) + '" placeholder="Nama, telefon atau emel">' +
+    '<button class="btn" type="submit" aria-label="Cari">' + ICON.search + '</button></div></label>' +
+    '<label class="field"><span>Status</span><select class="input" name="status"><option value="">Semua</option>' +
+    Object.keys(ACC_LABEL).map(function (k) { return '<option value="' + k + '"' + (UF.status === k ? ' selected' : '') + '>' + esc(ACC_LABEL[k]) + '</option>'; }).join('') + '</select></label>' +
+    '<label class="field"><span>Role</span><select class="input" name="role"><option value="">Semua</option><option' + (UF.role === 'USER' ? ' selected' : '') + '>USER</option><option' + (UF.role === 'ADMIN' ? ' selected' : '') + '>ADMIN</option></select></label>' +
+    '</form><div id="user-list">' + loadingHtml() + '</div>');
+  loadUsers();
+};
+function loadUsers() {
+  call('users.list', UF).then(function (list) {
+    const el = document.getElementById('user-list');
+    if (!el) return;
+    el.innerHTML = '<p class="small muted">' + list.length + ' pengguna</p>' + (list.length ? '<div class="list">' + list.map(function (u) {
+      return '<div class="item click" data-act="userOpen" data-id="' + esc(u.userId) + '"><div class="avatar">' + esc(initials(u.fullName)) + '</div><div class="grow"><div class="title ellipsis">' + esc(u.fullName) +
+        '</div><div class="meta ellipsis">' + esc(u.phone + ' · ' + u.email) + '</div><div class="row mt" style="gap:.3rem;margin-top:.3rem">' + roleChip(u.role) + accountChip(u.status) +
+        (u.manageSchoolProfile ? '<span class="chip mint">Profil sekolah</span>' : '') + '</div></div></div>';
+    }).join('') + '</div>' : emptyHtml('Tiada pengguna sepadan.', 'users'));
+  }).catch(function (e) { const el = document.getElementById('user-list'); if (el) el.innerHTML = errorHtml(e.error); });
+}
+FORMS.userFilter = function (v) { UF.q = v.q; UF.status = v.status; UF.role = v.role; loadUsers(); };
+CHANGE.noop = function () {};
+
+let CUR_USER = null;
+ACT.userOpen = function (d) {
+  openModal({ title: 'Butiran pengguna', body: loadingHtml(), wide: true });
+  call('users.get', { userId: d.id }).then(showUser).catch(function (e) { setModalBody(errorHtml(e.error)); });
+};
+function showUser(u) {
+  CUR_USER = u;
+  cacheBookings(u.bookings);
+  const self = u.userId === S.user.userId;
+  const canResend = !u.emailVerified && (u.status === 'PENDING_VERIFICATION' || u.status === 'ACTIVE');
+  openModal({
+    title: u.fullName, wide: true,
+    body: '<div class="row mb" style="gap:.35rem">' + roleChip(u.role) + accountChip(u.status) + (u.emailVerified ? '<span class="chip ok">Emel disahkan</span>' : '<span class="chip warn">Emel belum disahkan</span>') +
+      (u.manageSchoolProfile ? '<span class="chip mint">MANAGE_SCHOOL_PROFILE</span>' : '') + (self ? '<span class="chip sel">Akaun anda</span>' : '') + '</div>' +
+      '<dl class="dl mb"><dt>Telefon</dt><dd>' + esc(u.phone) + '</dd><dt>Emel</dt><dd>' + esc(u.email) + '</dd><dt>Didaftar</dt><dd>' + esc(dtShow(u.createdAt)) +
+      (u.createdBy ? ' (dicipta oleh ' + esc(u.createdBy) + ')' : '') + '</dd><dt>Login terakhir</dt><dd>' + esc(dtShow(u.lastLogin)) + '</dd></dl>' +
+      '<div class="btn-row mb"><button class="btn sm ghost" data-act="userEditForm">' + ICON.edit + 'Edit maklumat</button>' +
+      (canResend ? '<button class="btn sm ghost" data-act="userResend">' + ICON.mail + (u.hasPassword ? 'Hantar semula pengesahan' : 'Hantar semula jemputan') + '</button>' : '') + '</div>' +
+      '<div class="grid-2" style="gap:.75rem"><label class="field"><span>Status akaun</span><select class="input" id="u-status">' +
+      ['ACTIVE', 'INACTIVE', 'SUSPENDED'].map(function (s) { return '<option value="' + s + '"' + (u.status === s ? ' selected' : '') + '>' + esc(ACC_LABEL[s]) + '</option>'; }).join('') +
+      (u.status === 'PENDING_VERIFICATION' ? '<option value="PENDING_VERIFICATION" selected disabled>Belum disahkan</option>' : '') + '</select></label>' +
+      '<label class="field"><span>Role</span><select class="input" id="u-role"><option' + (u.role === 'USER' ? ' selected' : '') + '>USER</option><option' + (u.role === 'ADMIN' ? ' selected' : '') + '>ADMIN</option></select></label></div>' +
+      '<div class="btn-row mb"><button class="btn sm" data-act="userApplyStatus">Kemas kini status</button><button class="btn sm" data-act="userApplyRole">Kemas kini role</button>' +
+      (u.role === 'ADMIN' ? '<button class="btn sm ghost" data-act="userTogglePerm">' + (u.manageSchoolProfile ? 'Tarik balik' : 'Beri') + ' kebenaran profil sekolah</button>' : '') + '</div>' +
+      '<h3>Sejarah tempahan (' + u.bookings.length + ')</h3>' +
+      (u.bookings.length ? '<div class="list">' + u.bookings.map(bookingRow).join('') + '</div>' : emptyHtml('Tiada tempahan.', 'list'))
+  });
+}
+function reopenUser(p) { return p.then(function (u) { showUser(u); toast('Dikemas kini.'); loadUsers(); }).catch(toastErr); }
+ACT.userApplyStatus = function (d, btn) {
+  const status = $('#u-status').value;
+  if (status === CUR_USER.status) return toast('Status tidak berubah.', 'err');
+  confirmDialog('Tukar status', 'Tukar status ' + CUR_USER.fullName + ' kepada "' + ACC_LABEL[status] + '"?', { danger: status !== 'ACTIVE' }).then(function (ok) {
+    if (ok) reopenUser(call('users.setStatus', { userId: CUR_USER.userId, status: status })); else showUser(CUR_USER);
+  });
+};
+ACT.userApplyRole = function () {
+  const role = $('#u-role').value;
+  if (role === CUR_USER.role) return toast('Role tidak berubah.', 'err');
+  confirmDialog('Tukar role', 'Tukar role ' + CUR_USER.fullName + ' kepada ' + role + '?').then(function (ok) {
+    if (ok) reopenUser(call('users.setRole', { userId: CUR_USER.userId, role: role })); else showUser(CUR_USER);
+  });
+};
+ACT.userTogglePerm = function () {
+  const allow = !CUR_USER.manageSchoolProfile;
+  confirmDialog('Kebenaran profil sekolah', (allow ? 'Beri' : 'Tarik balik') + ' kebenaran MANAGE_SCHOOL_PROFILE untuk ' + CUR_USER.fullName + '?').then(function (ok) {
+    if (ok) reopenUser(call('users.setProfilePermission', { userId: CUR_USER.userId, allow: allow })); else showUser(CUR_USER);
+  });
+};
+ACT.userResend = function (d, btn) { busy(btn, call('users.resendInvite', { userId: CUR_USER.userId })).then(function (r) { toast(r.message + (r.emailStatus !== 'SENT' ? ' (status emel: ' + r.emailStatus + ')' : '')); }).catch(toastErr); };
+ACT.userEditForm = function () {
+  const u = CUR_USER;
+  openModal({
+    title: 'Edit ' + u.fullName,
+    body: '<form data-form="userUpdate" id="uu-form" novalidate>' + field('fullName', 'Nama penuh', { required: true, max: 100, value: u.fullName }) +
+      field('phone', 'Nombor telefon (ID login)', { required: true, max: 20, inputmode: 'tel', value: u.phone, hint: 'Pengguna akan dimaklumkan jika ID login berubah.' }) +
+      field('email', 'Alamat emel', { required: true, type: 'email', max: 254, value: u.email, hint: 'Jika emel ditukar, pengguna perlu mengesahkan emel baharu.' }) + '</form>',
+    footer: '<button class="btn ghost" data-act="userBack">Kembali</button><button class="btn" data-act="userUpdateBtn">Simpan</button>'
+  });
+};
+ACT.userBack = function () { showUser(CUR_USER); };
+ACT.userUpdateBtn = function (d, btn) {
+  const v = formData(document.getElementById('uu-form'));
+  v.userId = CUR_USER.userId;
+  busy(btn, reopenUser(call('users.update', v)));
+};
+FORMS.userUpdate = function () { ACT.userUpdateBtn({}, null); };
+ACT.userCreate = function () {
+  const domains = S.config.allowedDomains || [];
+  openModal({
+    title: 'Cipta akaun pengguna',
+    body: noticeHtml('info', 'Akaun dicipta sebagai USER berstatus "Belum disahkan". Pautan jemputan (sah 72 jam) dihantar ke emel untuk pengguna menetapkan kata laluan.') +
+      (domains.length ? '<p class="small muted">Domain dibenarkan: ' + esc(domains.join(', ')) + '</p>' : '') +
+      '<form data-form="userCreate" id="uc-form" novalidate>' + field('fullName', 'Nama penuh', { required: true, max: 100 }) +
+      field('phone', 'Nombor telefon (ID login)', { required: true, max: 20, inputmode: 'tel' }) + field('email', 'Alamat emel', { required: true, type: 'email', max: 254 }) + '</form>',
+    footer: '<button class="btn ghost" data-act="closeModal">Batal</button><button class="btn" data-act="userCreateBtn">Cipta & hantar jemputan</button>'
+  });
+};
+ACT.userCreateBtn = function (d, btn) {
+  busy(btn, call('users.create', formData(document.getElementById('uc-form')))).then(function (u) {
+    showUser(u);
+    toast(u.emailStatus === 'SENT' ? 'Akaun dicipta dan jemputan dihantar.' : 'Akaun dicipta tetapi emel jemputan gagal (' + u.emailStatus + '). Cuba hantar semula.', u.emailStatus === 'SENT' ? 'ok' : 'err');
+    loadUsers();
+  }).catch(toastErr);
+};
+FORMS.userCreate = function () { ACT.userCreateBtn({}, null); };
+
+// ------------------------------------------------------------------ Lain-lain
+VIEWS.more = function () {
+  setMain('<div class="page-head"><h1>Lain-lain</h1></div><div class="menu-grid">' + ADMIN_MORE.map(function (m) {
+    return '<button class="menu-tile" data-act="go" data-view="' + m.view + '"><span class="mi">' + ICON[m.icon] + '</span><span class="mt-t">' + esc(m.label) + '</span></button>';
+  }).join('') + '<button class="menu-tile" data-act="logout"><span class="mi">' + ICON.logout + '</span><span class="mt-t">Logout</span></button></div>');
+};
+
+// ------------------------------------------------------------------ Sekatan
+let BLOCK_SPEC = null;
+VIEWS.blocks = function () {
+  Promise.all([call('rooms.listAll'), call('blocks.list', {})]).then(function (res) {
+    const rooms = res[0], blocks = res[1];
+    AB.rooms = rooms;
+    const t = today();
+    setMain('<div class="page-head"><div><h1>Sekatan slot & bilik</h1><p class="muted">Sekatan menghalang tempahan baharu. Tempahan sedia ada tidak dibatalkan secara automatik.</p></div></div>' +
+      '<div class="card"><h2>Sekatan baharu</h2><form data-form="blockPreview" id="block-form" novalidate><div class="grid-2">' +
+      '<label class="field"><span>Bilik <span class="req">*</span></span><select class="input" name="roomId" required>' + rooms.map(function (r) {
+        return '<option value="' + esc(r.roomId) + '">' + esc(r.name) + (r.status !== 'ACTIVE' ? ' (tidak aktif)' : '') + '</option>';
+      }).join('') + '</select></label><div></div>' +
+      field('startDate', 'Tarikh mula', { type: 'date', required: true, value: t, min: t }) + field('endDate', 'Tarikh akhir', { type: 'date', required: true, value: t, min: t }) + '</div>' +
+      '<label class="check"><input type="checkbox" name="wholeDay" data-change="blockWhole"> Seluruh hari (bilik disekat sepanjang hari bagi semua tarikh dalam julat)</label>' +
+      '<div class="grid-2" id="block-times"><label class="field"><span>Masa mula</span><select class="input" name="start">' + timeOptions('08:00', 0, 23 * 60) + '</select></label>' +
+      '<label class="field"><span>Masa tamat</span><select class="input" name="end">' + timeOptions('10:00', 30, 23 * 60 + 30) + '</select></label></div>' +
+      '<p class="small muted">Julat masa digunakan pada setiap tarikh dalam julat tarikh. Untuk satu slot, pilih tarikh mula = akhir dan masa 30 minit.</p>' +
+      field('reason', 'Sebab sekatan', { required: true, max: 300, textarea: true, hint: 'Wajib. Sebab ini juga digunakan sebagai sebab pembatalan jika ada tempahan bertindih yang dibatalkan.' }) +
+      '<div class="btn-row end"><button class="btn" type="submit">Semak & simpan</button></div></form></div>' +
+      '<div class="card"><h2>Sekatan aktif</h2>' + (blocks.length ? '<div class="list">' + blocks.map(function (b) {
+        return '<div class="item"><div class="grow"><div class="title">' + esc(b.roomName) + '</div><div class="meta">' +
+          esc(dmy(b.startDate) + (b.endDate !== b.startDate ? ' – ' + dmy(b.endDate) : '') + (b.wholeDay ? ' · seluruh hari' : ' · ' + b.startTime + '–' + b.endTime)) +
+          '</div><div class="small">' + esc(b.reason) + '</div><div class="xs muted">Oleh ' + esc(b.createdBy) + ' · ' + esc(dtShow(b.createdAt)) + '</div></div>' +
+          '<button class="btn sm ghost" data-act="blockRemove" data-id="' + esc(b.groupId) + '">Buang</button></div>';
+      }).join('') + '</div>' : emptyHtml('Tiada sekatan aktif.', 'block')) + '</div>');
+  }).catch(function (e) { setMain(errorHtml(e.error, 'retryView')); });
+};
+CHANGE.blockWhole = function (el) { $('#block-times').hidden = el.checked; };
+FORMS.blockPreview = function (v, f, btn) {
+  if (!String(v.reason || '').trim()) return toast('Sebab sekatan wajib diisi.', 'err');
+  BLOCK_SPEC = { roomId: v.roomId, startDate: v.startDate, endDate: v.endDate || v.startDate, wholeDay: !!v.wholeDay, start: v.start, end: v.end, reason: v.reason };
+  busy(btn, call('blocks.preview', BLOCK_SPEC)).then(function (p) {
+    if (!p.conflicts.length) {
+      return confirmDialog('Simpan sekatan', 'Tiada tempahan bertindih. Simpan sekatan untuk ' + p.roomName + ' (' + p.days + ' hari)?', { okLabel: 'Simpan sekatan' }).then(function (ok) {
+        if (ok) saveBlock({ cancelBookingIds: [] });
+      });
+    }
+    showBlockConflicts(p.conflicts);
+  }).catch(toastErr);
+};
+function showBlockConflicts(conflicts) {
+  cacheBookings(conflicts);
+  openModal({
+    title: 'Tempahan bertindih (' + conflicts.length + ')', wide: true,
+    body: noticeHtml('warn', 'Sekatan tidak boleh disimpan selagi ada tempahan CONFIRMED yang bertindih. Pilih tempahan untuk dibatalkan. Pemohon akan dimaklumkan dengan sebab: "' + BLOCK_SPEC.reason + '".') +
+      '<label class="check"><input type="checkbox" data-change="blockAll"> <b>Pilih semua</b></label>' +
+      '<div class="table-wrap"><table class="tbl"><thead><tr><th></th><th>Pemohon</th><th>Program</th><th>Bilik</th><th>Tarikh</th><th>Masa</th></tr></thead><tbody>' +
+      conflicts.map(function (b) {
+        return '<tr><td><input type="checkbox" class="blk-cb" value="' + esc(b.bookingId) + '" aria-label="Pilih ' + esc(b.programName) + '"></td><td>' + esc(b.applicantName) + '</td><td>' + esc(b.programName) +
+          '</td><td>' + esc(b.roomName) + '</td><td class="nowrap">' + esc(dmy(b.date)) + '</td><td class="nowrap">' + esc(b.start + '–' + b.end) + '</td></tr>';
+      }).join('') + '</tbody></table></div><p class="small muted mt">Tempahan yang tidak dipilih perlu diselesaikan (contoh: diedit ke masa/bilik lain di modul Tempahan) sebelum sekatan boleh disimpan.</p>',
+    footer: '<button class="btn ghost" data-act="closeModal">Tutup</button><button class="btn danger" data-act="blockCancelSel">Batal yang dipilih</button>' +
+      '<button class="btn danger" data-act="blockCancelAll">Batal semua & simpan sekatan</button>'
+  });
+}
+CHANGE.blockAll = function (el) { $all('.blk-cb').forEach(function (c) { c.checked = el.checked; }); };
+ACT.blockCancelAll = function (d, btn) {
+  confirmDialog('Batal semua tempahan bertindih', 'Semua tempahan bertindih akan dibatalkan dan pemohon dimaklumkan. Teruskan?', { danger: true, okLabel: 'Ya, batal semua' }).then(function (ok) {
+    if (ok) saveBlock({ cancelAll: true });
+  });
+};
+ACT.blockCancelSel = function () {
+  const ids = $all('.blk-cb').filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
+  if (!ids.length) return toast('Pilih sekurang-kurangnya satu tempahan.', 'err');
+  confirmDialog('Batal tempahan dipilih', ids.length + ' tempahan akan dibatalkan dan pemohon dimaklumkan. Teruskan?', { danger: true, okLabel: 'Ya, batalkan' }).then(function (ok) {
+    if (ok) saveBlock({ cancelBookingIds: ids });
+  });
+};
+function saveBlock(extra) {
+  const payload = Object.assign({}, BLOCK_SPEC, extra);
+  openModal({ title: 'Menyimpan…', body: loadingHtml('Memproses sekatan…') });
+  call('blocks.save', payload).then(function (r) {
+    if (r.saved) {
+      closeModal();
+      toast('Sekatan disimpan.' + (r.cancelled.length ? ' ' + r.cancelled.length + ' tempahan dibatalkan.' : ''));
+      VIEWS.blocks();
+    } else {
+      closeModal();
+      if (r.cancelled.length) toast(r.cancelled.length + ' tempahan dibatalkan. Sekatan belum disimpan kerana masih ada konflik.');
+      showBlockConflicts(r.remaining);
+    }
+  }).catch(function (e) { closeModal(); toastErr(e); });
+}
+ACT.blockRemove = function (d) {
+  confirmDialog('Buang sekatan', 'Buang sekatan ini? Slot akan dibuka semula untuk tempahan.', { okLabel: 'Buang' }).then(function (ok) {
+    if (ok) call('blocks.remove', { groupId: d.id }).then(function () { toast('Sekatan dibuang.'); VIEWS.blocks(); }).catch(toastErr);
+  });
+};
+
+// ------------------------------------------------------------------ Laporan
+const RP = { period: 'daily', date: '', from: '', to: '', roomId: '', status: '' };
+VIEWS.reports = function () {
+  if (!RP.date) RP.date = today();
+  const roomsP = AB.rooms ? Promise.resolve(AB.rooms) : call('rooms.listAll').then(function (r) { AB.rooms = r; return r; });
+  roomsP.then(function (rooms) {
+    setMain('<div class="page-head"><div><h1>Laporan</h1><p class="muted">Laporan ringkas tempahan dengan eksport PDF dan Excel.</p></div></div>' +
+      '<div class="card"><form data-form="reportRun" id="rp-form"><div class="grid-2">' +
+      '<label class="field"><span>Jenis laporan</span><select class="input" name="period" data-change="rpPeriod">' +
+      [['daily', 'Harian'], ['weekly', 'Mingguan (Isnin–Ahad)'], ['monthly', 'Bulanan'], ['custom', 'Julat tarikh']].map(function (p) {
+        return '<option value="' + p[0] + '"' + (RP.period === p[0] ? ' selected' : '') + '>' + p[1] + '</option>';
+      }).join('') + '</select></label>' +
+      '<div id="rp-date"' + (RP.period === 'custom' ? ' hidden' : '') + '>' + field('date', 'Tarikh rujukan', { type: 'date', value: RP.date }) + '</div>' +
+      '<div id="rp-from"' + (RP.period === 'custom' ? '' : ' hidden') + '>' + field('from', 'Dari', { type: 'date', value: RP.from }) + '</div>' +
+      '<div id="rp-to"' + (RP.period === 'custom' ? '' : ' hidden') + '>' + field('to', 'Hingga', { type: 'date', value: RP.to }) + '</div>' +
+      '<label class="field"><span>Bilik</span><select class="input" name="roomId"><option value="">Semua bilik</option>' + rooms.map(function (r) {
+        return '<option value="' + esc(r.roomId) + '"' + (RP.roomId === r.roomId ? ' selected' : '') + '>' + esc(r.name) + '</option>';
+      }).join('') + '</select></label>' +
+      '<label class="field"><span>Status</span><select class="input" name="status"><option value="">Semua</option><option value="CONFIRMED"' + (RP.status === 'CONFIRMED' ? ' selected' : '') +
+      '>Disahkan</option><option value="CANCELLED"' + (RP.status === 'CANCELLED' ? ' selected' : '') + '>Dibatalkan</option></select></label></div>' +
+      '<div class="btn-row end"><button class="btn" type="submit">' + ICON.chart + 'Jana laporan</button></div></form></div><div id="rp-out"></div>');
+  }).catch(function (e) { setMain(errorHtml(e.error, 'retryView')); });
+};
+CHANGE.rpPeriod = function (el) {
+  const custom = el.value === 'custom';
+  $('#rp-date').hidden = custom; $('#rp-from').hidden = !custom; $('#rp-to').hidden = !custom;
+};
+function rpPayload() { const v = formData(document.getElementById('rp-form')); Object.assign(RP, v); return v; }
+FORMS.reportRun = function (v, f, btn) {
+  const out = document.getElementById('rp-out');
+  out.innerHTML = loadingHtml('Menjana laporan…');
+  busy(btn, call('reports.get', rpPayload())).then(function (r) {
+    out.innerHTML = '<div class="card"><div class="card-title"><div><h2>' + esc(r.title) + '</h2><div class="small muted">' + esc(r.filters || 'Semua bilik dan status') +
+      ' · Jumlah ' + r.summary.total + ' (disahkan ' + r.summary.confirmed + ', dibatalkan ' + r.summary.cancelled + ')</div></div>' +
+      '<div class="btn-row"><button class="btn sm ghost" data-act="rpExport" data-type="pdf">' + ICON.download + 'PDF</button><button class="btn sm ghost" data-act="rpExport" data-type="xlsx">' + ICON.download + 'Excel</button></div></div>' +
+      (r.rows.length ? '<div class="table-wrap"><table class="tbl"><thead><tr><th>Tarikh</th><th>Bilik</th><th>Program/Aktiviti</th><th>Pemohon</th><th>Masa</th><th>Status</th></tr></thead><tbody>' +
+        r.rows.map(function (x) {
+          return '<tr><td class="nowrap">' + esc(dmy(x.date)) + '</td><td>' + esc(x.roomName) + '</td><td>' + esc(x.programName) + '</td><td>' + esc(x.applicantName) +
+            '</td><td class="nowrap">' + esc(x.start + '–' + x.end) + '</td><td>' + bookingChip(x.status) + '</td></tr>';
+        }).join('') + '</tbody></table></div>' : emptyHtml('Tiada rekod untuk tempoh ini.', 'chart')) + '</div>';
+  }).catch(function (e) { out.innerHTML = errorHtml(e.error); });
+};
+ACT.rpExport = function (d, btn) {
+  busy(btn, call(d.type === 'pdf' ? 'reports.pdf' : 'reports.xlsx', rpPayload())).then(function (f) {
+    downloadBase64(f.fileName, f.mimeType, f.base64);
+    toast('Fail ' + f.fileName + ' dimuat turun.');
+  }).catch(toastErr);
+};
+
+// ------------------------------------------------------------------ Audit Log
+const AUD = { q: '', actionType: '', page: 1 };
+VIEWS.audit = function () {
+  call('audit.list', AUD).then(function (r) {
+    setMain('<div class="page-head"><div><h1>Audit Log</h1><p class="muted">Rekod aktiviti penting. Log tidak boleh dipadam melalui dashboard.</p></div></div>' +
+      '<form class="filters" data-form="auditFilter"><label class="field" style="grid-column:1/-1"><span>Carian</span><div class="row" style="flex-wrap:nowrap"><input class="input" name="q" value="' + esc(AUD.q) + '" placeholder="Nama, ID atau keterangan">' +
+      '<button class="btn" type="submit" aria-label="Cari">' + ICON.search + '</button></div></label><label class="field"><span>Jenis tindakan</span><select class="input" name="actionType"><option value="">Semua</option>' +
+      r.actionTypes.map(function (t) { return '<option' + (AUD.actionType === t ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('') + '</select></label></form>' +
+      '<p class="small muted">' + r.total + ' rekod</p>' +
+      (r.items.length ? '<div class="table-wrap"><table class="tbl"><thead><tr><th>Masa</th><th>Pelaku</th><th>Tindakan</th><th>Rekod</th><th>Keterangan</th></tr></thead><tbody>' +
+        r.items.map(function (a) {
+          return '<tr><td class="nowrap">' + esc(dtShow(a.at)) + '</td><td>' + esc(a.actorName) + '</td><td><span class="chip">' + esc(a.actionType) + '</span></td><td class="xs">' +
+            esc(a.entityType + (a.entityId ? ' · ' + a.entityId : '')) + '</td><td class="small">' + esc(a.description) + '</td></tr>';
+        }).join('') + '</tbody></table></div>' : emptyHtml('Tiada rekod.', 'shield')) +
+      '<div class="pager"><button class="btn sm ghost" data-act="auditPage" data-dir="-1"' + (r.page <= 1 ? ' disabled' : '') + '>' + ICON.left + 'Sebelum</button><span class="small">Halaman ' + r.page + ' / ' + r.pages +
+      '</span><button class="btn sm ghost" data-act="auditPage" data-dir="1"' + (r.page >= r.pages ? ' disabled' : '') + '>Seterusnya' + ICON.right + '</button></div>');
+  }).catch(function (e) { setMain(errorHtml(e.error, 'retryView')); });
+};
+FORMS.auditFilter = function (v) { AUD.q = v.q; AUD.actionType = v.actionType; AUD.page = 1; VIEWS.audit(); };
+ACT.auditPage = function (d) { AUD.page = Math.max(1, AUD.page + Number(d.dir)); VIEWS.audit(); };
+
+// ------------------------------------------------------------------ Backup & Restore
+let BACKUPS = [];
+VIEWS.backup = function () {
+  call('backup.list').then(function (r) {
+    BACKUPS = r.items;
+    const typeLbl = { AUTO: 'Automatik', MANUAL: 'Manual', PRERESTORE: 'Pra-restore', LAIN: 'Lain' };
+    setMain('<div class="page-head"><div><h1>Backup & Restore</h1><p class="muted">Backup automatik setiap hari pada 12:00 tengah malam. 30 backup automatik terkini disimpan.</p></div>' +
+      '<button class="btn" data-act="backupNow">' + ICON.db + 'Backup sekarang</button></div>' +
+      (r.restoreInProgress ? noticeHtml('warn', 'Restore sedang berjalan. Tulisan lain disekat sementara.') : '') +
+      '<div class="stats" style="grid-template-columns:repeat(2,1fr)"><div class="stat"><div class="lbl">Backup terakhir</div><div style="font-weight:750">' + esc(r.lastBackupAt ? dtShow(r.lastBackupAt) : 'Belum ada') + '</div></div>' +
+      '<div class="stat"><div class="lbl">Status</div><div>' + (r.lastBackupStatus === 'SUCCESS' ? '<span class="chip ok">Berjaya</span>' : r.lastBackupStatus === 'FAILED' ? '<span class="chip bad">Gagal</span>' : '<span class="chip">-</span>') + '</div></div></div>' +
+      '<div class="card"><h2>Senarai backup (' + r.items.length + ')</h2>' + (r.items.length ? '<div class="list">' + r.items.map(function (b) {
+        return '<div class="item"><div class="grow"><div class="title">' + esc(dtShow(b.createdAt)) + '</div><div class="meta ellipsis">' + esc(b.name) + '</div></div><span class="chip">' + esc(typeLbl[b.type] || b.type) +
+          '</span><button class="btn sm ghost" data-act="restorePick" data-id="' + esc(b.fileId) + '">Restore</button></div>';
+      }).join('') + '</div>' : emptyHtml('Belum ada backup.', 'db')) + '</div>');
+  }).catch(function (e) { setMain(errorHtml(e.error, 'retryView')); });
+};
+ACT.backupNow = function (d, btn) { busy(btn, call('backup.runNow')).then(function () { toast('Backup berjaya.'); VIEWS.backup(); }).catch(toastErr); };
+ACT.restorePick = function (d) {
+  const b = BACKUPS.filter(function (x) { return x.fileId === d.id; })[0];
+  openModal({
+    title: 'Restore data',
+    body: noticeHtml('bad', 'AMARAN: Data semasa (profil sekolah, pengguna, bilik, tempahan, sekatan dan notifikasi) akan DIGANTIKAN dengan data daripada backup ini. Audit Log dan tetapan sistem dikekalkan.') +
+      '<dl class="dl mb"><dt>Backup</dt><dd>' + esc(b.name) + '</dd><dt>Tarikh</dt><dd>' + esc(dtShow(b.createdAt)) + '</dd></dl>' +
+      '<p class="small">Sistem akan membuat backup keadaan semasa sebelum restore. Semua pengguna dihalang daripada membuat perubahan sepanjang proses.</p>' +
+      '<form data-form="restoreGo" id="restore-form" novalidate>' + pwField('password', 'Sahkan dengan kata laluan anda') + '</form>',
+    footer: '<button class="btn ghost" data-act="closeModal">Batal</button><button class="btn danger" data-act="restoreGoBtn" data-id="' + esc(b.fileId) + '">Restore sekarang</button>'
+  });
+};
+ACT.restoreGoBtn = function (d, btn) {
+  const pw = formData(document.getElementById('restore-form')).password;
+  if (!pw) return toast('Masukkan kata laluan untuk mengesahkan.', 'err');
+  setModalBody(loadingHtml('Restore sedang berjalan. Jangan tutup halaman ini…'));
+  const foot = document.getElementById('modal-foot'); if (foot) foot.innerHTML = '';
+  const step = function (p) {
+    return p.then(function (r) {
+      if (r.status === 'CONTINUE') {
+        setModalBody(loadingHtml('Restore ' + r.done + '/' + r.total + ' helaian… Jangan tutup halaman ini.'));
+        return step(call('backup.restoreContinue'));
+      }
+      return r;
+    });
+  };
+  step(call('backup.restoreStart', { fileId: d.id, password: pw })).then(function (r) {
+    setModalBody(noticeHtml('ok', r.message || 'Restore berjaya.'));
+    if (foot) foot.innerHTML = '<button class="btn" data-act="restoreDone">Selesai</button>';
+  }).catch(function (e) {
+    setModalBody(noticeHtml('bad', e.error));
+    if (foot) foot.innerHTML = '<button class="btn" data-act="closeModal">Tutup</button>';
+  });
+};
+ACT.restoreDone = function () {
+  closeModal();
+  App.refreshConfig().then(function () { return call('me.get'); }).then(function (u) { S.user = u; App.enter('backup'); }).catch(function () {});
+};
+FORMS.restoreGo = function () { const b = $('[data-act="restoreGoBtn"]'); if (b) b.click(); };
+
+// ------------------------------------------------------------------ Tetapan
+let SET = null, LOGO_UP = null;
+VIEWS.settings = function () {
+  call('settings.get').then(function (s) {
+    SET = s; LOGO_UP = null;
+    const can = s.canManageProfile;
+    const sc = s.school;
+    const ro = can ? {} : { readonly: true };
+    setMain('<div class="page-head"><div><h1>Tetapan</h1><p class="muted">Nama sistem kekal SMART ROOM BOOKING.</p></div><button class="btn ghost" data-act="healthCheck">' + ICON.shield + 'Health check</button></div>' +
+      '<div class="card"><div class="card-title"><h2>Profil sekolah</h2>' + (can ? '' : '<span class="chip">Lihat sahaja</span>') + '</div>' +
+      (can ? '' : noticeHtml('info', 'Anda memerlukan kebenaran MANAGE_SCHOOL_PROFILE untuk mengubah profil sekolah.')) +
+      '<form data-form="schoolSave" novalidate><div class="row mb">' + (s.logo ? '<img class="logo-preview" id="logo-now" src="' + esc(s.logo) + '" alt="Logo">' : '<span class="muted small" id="logo-now">Tiada logo</span>') +
+      (can ? '<input class="input" style="max-width:320px" type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-change="logoPick">' + (s.logo ? '<label class="check"><input type="checkbox" name="removeLogo"> Buang logo</label>' : '') : '') + '</div>' +
+      '<div class="grid-2">' + field('schoolName', 'Nama sekolah', Object.assign({ required: true, max: 150, value: sc.name }, ro)) + field('schoolMotto', 'Motto/slogan', Object.assign({ max: 200, value: sc.motto }, ro)) + '</div>' +
+      field('schoolAddress', 'Alamat', Object.assign({ max: 300, value: sc.address }, ro)) +
+      '<div class="grid-2">' + field('district', 'Daerah', Object.assign({ max: 100, value: sc.district }, ro)) +
+      (can ? '<label class="field"><span>Negeri</span><select class="input" name="state"><option value="">— Pilih —</option>' + STATES.map(function (x) { return '<option' + (sc.state === x ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select></label>'
+        : field('state', 'Negeri', { readonly: true, value: sc.state })) +
+      field('schoolPhone', 'No. telefon sekolah', Object.assign({ max: 30, value: sc.phone }, ro)) + field('schoolEmail', 'Emel sekolah', Object.assign({ type: 'email', max: 254, value: sc.email }, ro)) + '</div>' +
+      (can ? '<div class="btn-row end"><button class="btn" type="submit">Simpan profil</button></div>' : '') + '</form></div>' +
+      '<div class="card"><h2>Waktu operasi</h2><form data-form="hoursSave" class="grid-2" novalidate>' +
+      '<label class="field"><span>Waktu mula</span><select class="input" name="opStart">' + timeOptions(s.opStart, 0, 23 * 60) + '</select></label>' +
+      '<label class="field"><span>Waktu tamat</span><select class="input" name="opEnd">' + timeOptions(s.opEnd, 30, 23 * 60 + 30) + '</select></label>' +
+      '<p class="small muted" style="grid-column:1/-1">Tempoh slot tetap 30 minit. Operasi setiap hari. Tempahan sedia ada di luar waktu baharu tidak dibatalkan.</p>' +
+      '<div class="btn-row end" style="grid-column:1/-1"><button class="btn" type="submit">Simpan waktu</button></div></form></div>' +
+      '<div class="card"><h2>Pendaftaran & keselamatan</h2>' +
+      '<form data-form="domainsSave" novalidate>' + field('allowedDomains', 'Domain emel yang dibenarkan', Object.assign({ value: s.allowedDomains, placeholder: 'kosong = semua domain', hint: 'Contoh: moe-dl.edu.my. Pisahkan dengan koma. Berlaku untuk pendaftaran awam dan akaun dicipta ADMIN.' }, ro)) +
+      (can ? '<div class="btn-row end"><button class="btn" type="submit">Simpan domain</button></div>' : '') + '</form>' +
+      '<form data-form="resetMinSave" class="mt" novalidate>' + field('minutes', 'Tempoh luput pautan reset kata laluan (minit)', Object.assign({ type: 'number', value: s.resetMinutes, min: 10, inputmode: 'numeric', hint: 'Antara 10 hingga 1440 minit. Lalai 30 minit.' }, ro)) +
+      (can ? '<div class="btn-row end"><button class="btn" type="submit">Simpan</button></div>' : '') + '</form></div>' +
+      '<div class="card"><h2>Maklumat sistem</h2><dl class="dl"><dt>Sistem</dt><dd>SMART ROOM BOOKING</dd><dt>Versi</dt><dd>' + esc(s.systemVersion) + '</dd><dt>Backup terakhir</dt><dd>' +
+      esc(s.lastBackupAt ? dtShow(s.lastBackupAt) + ' (' + s.lastBackupStatus + ')' : '-') + '</dd></dl><div id="health-out" class="mt"></div></div>');
+  }).catch(function (e) { setMain(errorHtml(e.error, 'retryView')); });
+};
+CHANGE.logoPick = function (el) {
+  readImageFile(el, 500 * 1024).then(function (img) {
+    LOGO_UP = img;
+    const now = document.getElementById('logo-now');
+    if (img && now) now.outerHTML = '<img class="logo-preview" id="logo-now" src="' + esc(img.dataUrl) + '" alt="Logo baharu">';
+  }).catch(function (e) { el.value = ''; toastErr(e); });
+};
+FORMS.schoolSave = function (v, f, btn) {
+  const payload = { school: v, removeLogo: !!v.removeLogo, logo: LOGO_UP ? { name: LOGO_UP.name, mimeType: LOGO_UP.mimeType, base64: LOGO_UP.base64 } : null };
+  busy(btn, call('settings.updateSchool', payload)).then(function () {
+    toast('Profil sekolah disimpan.');
+    return App.refreshConfig().then(function () { renderShell(); go('settings'); });
+  }).catch(toastErr);
+};
+FORMS.hoursSave = function (v, f, btn) {
+  if (tMin(v.opEnd) <= tMin(v.opStart)) return toast('Waktu tamat mesti selepas waktu mula.', 'err');
+  busy(btn, call('settings.updateHours', v)).then(function (r) {
+    toast('Waktu operasi disimpan: ' + r.opStart + '–' + r.opEnd + (r.bookingsOutside ? '. ' + r.bookingsOutside + ' tempahan akan datang berada di luar waktu baharu.' : '.'));
+    App.refreshConfig();
+  }).catch(toastErr);
+};
+FORMS.domainsSave = function (v, f, btn) {
+  busy(btn, call('settings.updateDomains', v)).then(function (r) { toast('Domain disimpan: ' + (r.allowedDomains || 'semua domain dibenarkan')); App.refreshConfig(); }).catch(toastErr);
+};
+FORMS.resetMinSave = function (v, f, btn) { busy(btn, call('settings.updateResetMinutes', v)).then(function (r) { toast('Tempoh luput reset: ' + r.resetMinutes + ' minit.'); }).catch(toastErr); };
+ACT.healthCheck = function (d, btn) {
+  busy(btn, call('health.check')).then(function (h) {
+    const el = document.getElementById('health-out');
+    if (!el) return;
+    el.innerHTML = '<h3>Health check · ' + esc(dtShow(h.checkedAt)) + '</h3>' + noticeHtml(h.ok ? 'ok' : 'warn', h.ok ? 'Semua semakan kritikal lulus.' : 'Ada semakan yang gagal.') +
+      '<ul class="health">' + h.checks.map(function (c) {
+        return '<li><span class="chip ' + (c.ok ? 'ok' : c.critical ? 'bad' : 'warn') + '">' + (c.ok ? 'OK' : c.critical ? 'Gagal' : 'Amaran') + '</span><div><b>' + esc(c.name) + '</b><div class="small muted">' + esc(c.detail) + '</div></div></li>';
+      }).join('') + '</ul>';
+    el.scrollIntoView({ behavior: 'smooth' });
+  }).catch(toastErr);
+};
+</script>
