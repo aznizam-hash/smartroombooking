@@ -21,6 +21,7 @@ Perubahan ini ditandakan dengan **[v1.3]** dalam teks.
 6. Jenis token baharu dalam `SECURITY_TOKENS`: `VERIFY`, `RESET`, `INVITE` (Seksyen 20.9).
 7. Mesej ralat dan ujian penerimaan dikemas kini (Seksyen 22, 24).
 8. Konflik sekatan dengan tempahan `CONFIRMED` diselesaikan melalui senarai pembatalan pukal dengan sebab wajib dan notifikasi (Seksyen 11). Ujian penerimaan 36 ditambah.
+9. Kaedah restore ditetapkan: tulis semula dalam spreadsheet sedia ada, ID kekal (Seksyen 18.2).
 
 Perkara lain dalam semakan v1.2 yang belum diputuskan dikekalkan dalam **Lampiran A**.
 
@@ -724,7 +725,12 @@ Aliran:
 
 Jangan restore secara automatik tanpa pilihan dan pengesahan ADMIN.
 
-> **[Belum diputuskan — lihat Lampiran A, butir 2]** Kaedah restore (tulis semula kandungan atau tukar fail) belum ditetapkan.
+**[v1.3] Kaedah restore:** Restore menulis semula kandungan helaian data ke dalam **spreadsheet yang sama**. ID fail kekal, jadi `SETTINGS`, Script Properties, trigger dan pautan Drive tidak berubah.
+
+- Helaian sistem dikosongkan dan diisi semula daripada fail backup, mengikut susunan medan dalam Seksyen 20.
+- Backup keadaan semasa (langkah 6) dibuat sebelum sebarang tulis berlaku. Jika restore gagal di tengah jalan, sistem mesti boleh memulihkan semula daripada backup pra-restore tersebut.
+- Restore dijalankan di bawah `LockService`. Semua pengguna dihalang daripada menulis ke sistem sepanjang proses.
+- Jika data terlalu besar untuk dihabiskan dalam satu had masa eksekusi Apps Script, proses mesti dipecahkan mengikut helaian dan disahkan semula sebelum tamat.
 
 # 19. NAVIGASI DAN REKA BENTUK UI
 
@@ -1061,7 +1067,7 @@ Baca dan fahami keseluruhan MASTER PROMPT ini. Kemudian:
 Perkara ini ditemui semasa semakan v1.2 dan tidak termasuk dalam perubahan v1.3. Ia perlu diputuskan sebelum pembinaan.
 
 1. ~~**Sekatan bertindih dengan tempahan sedia ada (Seksyen 11).**~~ **Diselesaikan dalam v1.3:** senarai pembatalan pukal dengan sebab wajib dan notifikasi kepada pemohon.
-2. **Kaedah restore (Seksyen 18.2).** Adakah restore menulis semula kandungan spreadsheet sedia ada (ID kekal), atau menukar kepada fail baharu (ID berubah)?
+2. ~~**Kaedah restore (Seksyen 18.2).**~~ **Diselesaikan dalam v1.3:** tulis semula kandungan dalam spreadsheet yang sama (ID kekal).
 3. **Kaedah hash kata laluan (Seksyen 21).** Apps Script tiada bcrypt atau PBKDF2 terbina. Pilih SHA-256 dengan salt, atau iterated hash yang ditulis sendiri.
 4. **Penyimpanan sesi di frontend.** Dokumen melarang localStorage tetapi tidak menetapkan sessionStorage atau cara token dihantar ke backend.
 5. **Slot pada hari ini yang masa mulanya sudah lepas.** Boleh ditempah atau tidak?
