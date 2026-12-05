@@ -20,6 +20,7 @@ Perubahan ini ditandakan dengan **[v1.3]** dalam teks.
 5. Alamat emel mesti unik (Seksyen 4.1, 20.2). Ini tambahan kecil untuk integriti data.
 6. Jenis token baharu dalam `SECURITY_TOKENS`: `VERIFY`, `RESET`, `INVITE` (Seksyen 20.9).
 7. Mesej ralat dan ujian penerimaan dikemas kini (Seksyen 22, 24).
+8. Konflik sekatan dengan tempahan `CONFIRMED` diselesaikan melalui senarai pembatalan pukal dengan sebab wajib dan notifikasi (Seksyen 11). Ujian penerimaan 36 ditambah.
 
 Perkara lain dalam semakan v1.2 yang belum diputuskan dikekalkan dalam **Lampiran A**.
 
@@ -481,11 +482,14 @@ Sebab sekatan adalah wajib.
 
 Jika sekatan bertindih dengan tempahan `CONFIRMED`:
 
-- Sistem memaparkan amaran.
+- **[v1.3]** Sistem memaparkan senarai semua tempahan `CONFIRMED` yang bertindih, lengkap dengan nama pemohon, bilik, tarikh dan masa.
 - Jangan padam atau batalkan tempahan secara automatik.
-- ADMIN perlu menyelesaikan konflik secara jelas sebelum sekatan disimpan.
-
-> **[Belum diputuskan — lihat Lampiran A, butir 1]** Cara menyelesaikan konflik ini belum ditetapkan.
+- **[v1.3]** ADMIN memasukkan sebab sekatan (wajib) sekali sahaja, kemudian memilih sama ada:
+  - Batal semua tempahan bertindih, atau
+  - Batal tempahan tertentu sahaja. Tempahan yang tinggal mesti diselesaikan sebelum sekatan boleh disimpan.
+- **[v1.3]** Setiap tempahan yang dibatalkan melalui aliran ini menggunakan peraturan pembatalan ADMIN (Seksyen 9): sebab direkodkan, notifikasi dihantar kepada pemohon, dan tindakan dicatat dalam Audit Log.
+- **[v1.3]** Sekatan hanya disimpan selepas tiada lagi tempahan `CONFIRMED` yang bertindih. Jika tiada konflik, sekatan disimpan terus.
+- **[v1.3]** Sekatan dan semua pembatalan berkaitan dilakukan dalam satu proses backend yang menggunakan `LockService`, supaya tiada tempahan baharu diterima antara semakan dan simpan.
 
 Sekatan yang telah disimpan mesti menghalang tempahan baharu pada masa berkenaan.
 
@@ -1021,6 +1025,7 @@ Sebelum sistem dianggap siap, uji sekurang-kurangnya perkara berikut:
 33. **[v1.3]** Akaun yang dicipta ADMIN menerima jemputan dan aktif selepas kata laluan ditetapkan.
 34. **[v1.3]** Emel duplikasi (berbeza huruf besar/kecil) ditolak.
 35. **[v1.3]** Sistem menghalang tindakan yang menyebabkan tiada ADMIN aktif.
+36. **[v1.3]** Sekatan yang bertindih dengan tempahan `CONFIRMED` tidak boleh disimpan selagi ada konflik belum diselesaikan. Pembatalan melalui aliran ini menghantar notifikasi dan direkod dalam Audit Log.
 
 # 25. CARA ANDA PERLU BEKERJA DENGAN PENGGUNA
 
@@ -1055,7 +1060,7 @@ Baca dan fahami keseluruhan MASTER PROMPT ini. Kemudian:
 
 Perkara ini ditemui semasa semakan v1.2 dan tidak termasuk dalam perubahan v1.3. Ia perlu diputuskan sebelum pembinaan.
 
-1. **Sekatan bertindih dengan tempahan sedia ada (Seksyen 11).** Adakah ADMIN perlu batalkan tempahan dahulu, atau sekatan boleh disimpan dengan tempahan ditandakan?
+1. ~~**Sekatan bertindih dengan tempahan sedia ada (Seksyen 11).**~~ **Diselesaikan dalam v1.3:** senarai pembatalan pukal dengan sebab wajib dan notifikasi kepada pemohon.
 2. **Kaedah restore (Seksyen 18.2).** Adakah restore menulis semula kandungan spreadsheet sedia ada (ID kekal), atau menukar kepada fail baharu (ID berubah)?
 3. **Kaedah hash kata laluan (Seksyen 21).** Apps Script tiada bcrypt atau PBKDF2 terbina. Pilih SHA-256 dengan salt, atau iterated hash yang ditulis sendiri.
 4. **Penyimpanan sesi di frontend.** Dokumen melarang localStorage tetapi tidak menetapkan sessionStorage atau cara token dihantar ke backend.
