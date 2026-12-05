@@ -22,6 +22,7 @@ Perubahan ini ditandakan dengan **[v1.3]** dalam teks.
 7. Mesej ralat dan ujian penerimaan dikemas kini (Seksyen 22, 24).
 8. Konflik sekatan dengan tempahan `CONFIRMED` diselesaikan melalui senarai pembatalan pukal dengan sebab wajib dan notifikasi (Seksyen 11). Ujian penerimaan 36 ditambah.
 9. Kaedah restore ditetapkan: tulis semula dalam spreadsheet sedia ada, ID kekal (Seksyen 18.2).
+10. Kaedah hash kata laluan ditetapkan: PBKDF2-HMAC-SHA256 dengan format hash berparameter (Seksyen 20.2, 21).
 
 Perkara lain dalam semakan v1.2 yang belum diputuskan dikekalkan dalam **Lampiran A**.
 
@@ -821,6 +822,8 @@ Gunakan helaian berikut. Anda boleh mencadangkan medan tambahan yang benar-benar
 
 Pastikan `Phone` disimpan sebagai teks.
 
+**[v1.3]** `PasswordHash` menyimpan algoritma dan bilangan iterasi bersama hash (Seksyen 21). `PasswordSalt` menyimpan salt rawak dalam bentuk base64.
+
 ## 20.3 `ROOMS`
 
 `RoomID, RoomName, Location, Capacity, Facilities, ImageFileId, Status, CreatedAt, UpdatedAt`
@@ -877,7 +880,12 @@ Jangan simpan kod setup rahsia dalam helaian yang boleh dibaca oleh pengguna bia
 
 Keselamatan bukan fungsi pilihan. Laksanakan:
 
-- Hash kata laluan menggunakan kaedah yang sesuai dan salt unik setiap pengguna. Kaedah khusus ditetapkan semasa pembinaan (lihat Lampiran A).
+- **[v1.3]** Hash kata laluan menggunakan **PBKDF2-HMAC-SHA256** yang dibina dengan `Utilities.computeHmacSha256Signature`, bersama salt rawak unik bagi setiap pengguna.
+  - Bilangan iterasi ditetapkan selepas benchmark dalam Apps Script sebenar, dengan sasaran login di bawah 2 saat. Jangan tetapkan angka tanpa ukuran.
+  - Format `PasswordHash`: `pbkdf2_sha256$<iterasi>$<hash>`, supaya parameter boleh dinaikkan kemudian.
+  - Jika iterasi akaun lebih rendah daripada nilai semasa, hash dinaik taraf secara automatik selepas login berjaya.
+  - Perbandingan hash menggunakan perbandingan masa tetap (constant-time).
+  - Tiada pepper buat masa ini (lihat Lampiran A, butir 3).
 - Jangan simpan kata laluan plaintext.
 - Token sesi yang rawak, mempunyai expiry dan disahkan di backend.
 - Semakan role dan status akaun di setiap fungsi backend yang sensitif.
@@ -1068,7 +1076,7 @@ Perkara ini ditemui semasa semakan v1.2 dan tidak termasuk dalam perubahan v1.3.
 
 1. ~~**Sekatan bertindih dengan tempahan sedia ada (Seksyen 11).**~~ **Diselesaikan dalam v1.3:** senarai pembatalan pukal dengan sebab wajib dan notifikasi kepada pemohon.
 2. ~~**Kaedah restore (Seksyen 18.2).**~~ **Diselesaikan dalam v1.3:** tulis semula kandungan dalam spreadsheet yang sama (ID kekal).
-3. **Kaedah hash kata laluan (Seksyen 21).** Apps Script tiada bcrypt atau PBKDF2 terbina. Pilih SHA-256 dengan salt, atau iterated hash yang ditulis sendiri.
+3. ~~**Kaedah hash kata laluan (Seksyen 21).**~~ **Diselesaikan dalam v1.3:** PBKDF2-HMAC-SHA256, iterasi ditetapkan selepas benchmark. **Masih terbuka:** sama ada mahu tambah pepper dalam Script Properties.
 4. **Penyimpanan sesi di frontend.** Dokumen melarang localStorage tetapi tidak menetapkan sessionStorage atau cara token dihantar ke backend.
 5. **Slot pada hari ini yang masa mulanya sudah lepas.** Boleh ditempah atau tidak?
 6. **Kod setup.** Pilih satu perkataan: "dinyahaktifkan" atau "dipadam" (v1.3 memilih "dipadam").
