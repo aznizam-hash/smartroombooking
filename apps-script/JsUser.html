@@ -1,0 +1,455 @@
+<script>
+'use strict';
+/* =====================================================================
+   Paparan USER (juga digunakan oleh ADMIN): Home, Tempah (kalendar + grid),
+   Tempahan Saya, Profil, Notifikasi, butiran tempahan.
+   ===================================================================== */
+
+function refreshView() { if (S.view && VIEWS[S.view]) VIEWS[S.view](S.params); }
+
+// ------------------------------------------------------------------ Kad tempahan
+function bookingCard(b, opts) {
+  opts = opts || {};
+  return '<article class="bcard' + (b.status === 'CANCELLED' ? ' cancelled' : '') + '">' +
+    '<div class="row between" style="align-items:flex-start;flex-wrap:nowrap"><div class="grow"><div class="title" style="font-weight:750">' + esc(b.programName) +
+    '</div><div class="small muted">' + esc(b.roomName) + '</div></div>' + bookingChip(b.status) + '</div>' +
+    '<div class="when">' + ICON.cal + '<span>' + esc(dmyLong(b.date)) + '</span></div>' +
+    '<div class="when">' + ICON.clock + '<span>' + esc(b.start + ' – ' + b.end) + '</span></div>' +
+    (opts.showApplicant ? '<div class="when">' + ICON.user + '<span>' + esc(b.applicantName) + (b.onBehalf ? ' <span class="chip xs">oleh ADMIN</span>' : '') + '</span></div>' : '') +
+    '<div class="actions"><button class="btn sm ghost" data-act="bkDetail" data-id="' + esc(b.bookingId) + '">' + ICON.eye + 'Butiran</button>' +
+    (b.canCancel ? '<button class="btn sm danger" data-act="bkCancel" data-id="' + esc(b.bookingId) + '">' + ICON.x + 'Batal</button>' : '') +
+    '</div></article>';
+}
+
+function bookingRow(b) {
+  return '<div class="item click" data-act="bkDetail" data-id="' + esc(b.bookingId) + '"><div class="date-badge"><div class="d">' + esc(b.date.slice(8, 10)) +
+    '</div><div class="m">' + esc(MON_S[Number(b.date.slice(5, 7)) - 1]) + '</div></div><div class="grow"><div class="title ellipsis">' + esc(b.programName) +
+    '</div><div class="meta">' + esc(b.roomName + ' · ' + b.start + '–' + b.end) + (isAdmin() ? ' · ' + esc(b.applicantName) : '') + '</div></div>' + bookingChip(b.status) + '</div>';
+}
+
+/** Cache ringkas tempahan yang dipaparkan supaya butiran boleh dibuka tanpa panggilan tambahan. */
+const BOOKING_CACHE = {};
+function cacheBookings(list) { (list || []).forEach(function (b) { BOOKING_CACHE[b.bookingId] = b; }); return list; }
+
+const Bk = {
+  detail: function (b) {
+    BOOKING_CACHE[b.bookingId] = b;
+    const admin = isAdmin();
+    const rows = [
+      ['Program/Aktiviti', b.programName], ['Tujuan', b.purpose], ['Bilik', b.roomName + (b.roomLocation ? ' (' + b.roomLocation + ')' : '')],
+      ['Tarikh', dmyLong(b.date)], ['Masa', b.start + ' – ' + b.end], ['Pemohon', b.applicantName],
+      ['ID Tempahan', b.bookingId], ['Dicipta', dtShow(b.createdAt)]
+    ];
+    if (admin && b.onBehalf) rows.push(['Dibuat oleh', b.createdByName + ' (ADMIN)']);
+    if (b.status === 'CANCELLED') {
+      rows.push(['Dibatalkan', dtShow(b.cancelledAt) + (admin && b.cancelledByName ? ' oleh ' + b.cancelledByName : '')]);
+      if (b.cancelReason) rows.push(['Sebab', b.cancelReason]);
+    }
+    openModal({
+      title: 'Butiran tempahan',
+      body: '<div class="mb">' + bookingChip(b.status) + '</div><dl class="dl">' + rows.map(function (r) {
+        return '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>';
+      }).join('') + '</dl>',
+      footer: '<button class="btn ghost" data-act="bkPrint" data-id="' + esc(b.bookingId) + '">' + ICON.printer + 'Cetak</button>' +
+        (b.canEdit ? '<button class="btn ghost" data-act="bkEdit" data-id="' + esc(b.bookingId) + '">' + ICON.edit + 'Edit</button>' : '') +
+        (b.canCancel ? '<button class="btn danger" data-act="bkCancel" data-id="' + esc(b.bookingId) + '">' + ICON.x + 'Batalkan</button>' : '')
+    });
+  },
+
+  cancel: function (b) {
+    const adminOther = isAdmin() && b.applicantUserId !== S.user.userId;
+    const msg = 'Batalkan tempahan "' + b.programName + '" di ' + b.roomName + ' pada ' + dmyLong(b.date) + ', ' + b.start + '–' + b.end + '? Slot akan dibuka semula.';
+    confirmDialog('Batal tempahan', msg, {
+      danger: true, okLabel: 'Ya, batalkan',
+      input: adminOther ? { label: 'Sebab pembatalan', required: true, textarea: true } : null
+    }).then(function (val) {
+      if (!val) return;
+      call('bookings.cancel', { bookingId: b.bookingId, reason: adminOther ? val : '' }).then(function (r) {
+        BOOKING_CACHE[r.bookingId] = r;
+        toast('Tempahan telah dibatalkan.');
+        refreshView();
+      }).catch(toastErr);
+    });
+  },
+
+  print: function (b) {
+    const c = S.config || {}, sc = c.school || {};
+    document.getElementById('print-root').innerHTML = '<div class="slip"><div class="slip-head">' + (c.logo ? '<img src="' + esc(c.logo) + '" alt="">' : '') +
+      '<div><div style="font-size:16pt;font-weight:bold">' + esc(sc.name) + '</div><div>' + esc([sc.address, sc.district, sc.state].filter(String).join(', ')) +
+      '</div><div style="letter-spacing:2px;font-size:9pt">SMART ROOM BOOKING</div></div></div><h2>Slip Tempahan Bilik</h2><table>' +
+      [['ID Tempahan', b.bookingId], ['Status', b.status === 'CONFIRMED' ? 'Disahkan' : 'Dibatalkan'], ['Program/Aktiviti', b.programName], ['Tujuan', b.purpose],
+        ['Bilik', b.roomName], ['Tarikh', dmyLong(b.date)], ['Masa', b.start + ' – ' + b.end], ['Pemohon', b.applicantName], ['Tarikh tempahan', dtShow(b.createdAt)]]
+        .map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td><b>' + esc(r[1]) + '</b></td></tr>'; }).join('') +
+      '</table><p style="font-size:9pt;color:#555;margin-top:16px">Dicetak pada ' + esc(dmy(today())) + ' daripada SMART ROOM BOOKING.</p></div>';
+    setTimeout(function () { window.print(); }, 50);
+  }
+};
+
+function withBooking(id, fn) {
+  if (BOOKING_CACHE[id]) return fn(BOOKING_CACHE[id]);
+  call('bookings.get', { bookingId: id }).then(function (b) { BOOKING_CACHE[id] = b; fn(b); }).catch(toastErr);
+}
+ACT.bkDetail = function (d) { withBooking(d.id, Bk.detail); };
+ACT.bkCancel = function (d) { withBooking(d.id, Bk.cancel); };
+ACT.bkPrint = function (d) { withBooking(d.id, Bk.print); };
+ACT.bkEdit = function (d) { withBooking(d.id, function (b) { closeModal(); go('book', { editing: b }); }); };
+
+// ------------------------------------------------------------------ Home (USER)
+VIEWS.home = function () {
+  call('home.summary').then(function (h) {
+    setBell(h.unread);
+    const sc = (S.config && S.config.school) || {};
+    setMain(
+      '<section class="hero"><div class="eyebrow">' + esc(sc.name) + '</div><h1>Selamat datang, ' + esc(S.user.fullName.split(' ')[0]) + '</h1>' +
+      '<p style="margin:0;opacity:.85">' + esc(dmyLong(h.today)) + '</p><div class="btn-row mt"><button class="btn accent" data-act="go" data-view="book">' + ICON.plus + 'Tempah Bilik</button></div></section>' +
+      (!h.emailVerified ? noticeHtml('warn', 'Emel anda belum disahkan. Notifikasi emel dan reset kata laluan tidak akan berfungsi sehingga emel disahkan. Pergi ke Profil untuk hantar semula pautan.') : '') +
+      '<div class="stats"><div class="stat feature"><div class="num">' + h.upcomingCount + '</div><div class="lbl">Tempahan akan datang</div></div>' +
+      '<div class="stat"><div class="num">' + h.todayCount + '</div><div class="lbl">Tempahan hari ini</div></div>' +
+      '<div class="stat"><div class="num">' + h.activeRooms + '</div><div class="lbl">Bilik tersedia</div></div>' +
+      '<div class="stat"><div class="num">' + h.unread + '</div><div class="lbl">Notifikasi belum dibaca</div></div></div>' +
+      '<div class="card"><div class="card-title"><h2>Tempahan seterusnya</h2><button class="btn sm ghost" data-act="go" data-view="mine">Lihat semua</button></div>' +
+      (h.next.length ? '<div class="list">' + cacheBookings(h.next).map(bookingRow).join('') + '</div>' : emptyHtml('Tiada tempahan akan datang.', 'cal')) + '</div>'
+    );
+  }).catch(function (e) { setMain(errorHtml(e.error, 'retryView')); });
+};
+ACT.retryView = function () { refreshView(); };
+
+// ------------------------------------------------------------------ Tempah (kalendar + grid)
+const BK = { date: null, roomId: null, sel: null, grid: null, calOpen: false, month: null, monthData: null, monthKey: '', editing: null, applicant: null };
+
+VIEWS.book = function (params) {
+  params = params || {};
+  BK.editing = params.editing || null;
+  BK.applicant = null;
+  BK.sel = null;
+  if (BK.editing) {
+    BK.date = BK.editing.date < today() ? today() : BK.editing.date;
+    BK.roomId = BK.editing.roomId;
+  } else if (!BK.date || BK.date < today()) {
+    BK.date = today();
+  }
+  BK.month = BK.date.slice(0, 7);
+  BK.calOpen = window.matchMedia('(min-width: 1100px)').matches;
+  BK.monthKey = '';
+  loadBookGrid(true);
+};
+
+function loadBookGrid(first) {
+  const main = document.getElementById('main');
+  if (main && !document.getElementById('bk-slots')) setMain(loadingHtml('Memuatkan slot…'));
+  else if (document.getElementById('bk-slots')) document.getElementById('bk-slots').innerHTML = loadingHtml('Memuatkan slot…');
+  call('grid.day', { date: BK.date, excludeBookingId: BK.editing ? BK.editing.bookingId : '' }).then(function (g) {
+    BK.grid = g;
+    if (g.today && S.config) S.config.today = g.today;
+    if (!g.rooms.length) { setMain(emptyHtml('Tiada bilik aktif untuk ditempah.', 'door')); return; }
+    if (!g.rooms.some(function (r) { return r.roomId === BK.roomId; })) BK.roomId = g.rooms[0].roomId;
+    if (first && BK.editing && BK.editing.date === BK.date && BK.editing.roomId === BK.roomId) {
+      const room = currentRoom();
+      const a = room.slots.findIndex(function (s) { return s.start === BK.editing.start; });
+      const b = room.slots.findIndex(function (s) { return s.end === BK.editing.end; });
+      if (a >= 0 && b >= a && room.slots.slice(a, b + 1).every(function (s) { return s.status === 'AVAILABLE'; })) BK.sel = { a: a, b: b };
+    }
+    renderBook();
+    if (BK.calOpen) loadMonth();
+  }).catch(function (e) { setMain(errorHtml(e.error, 'bkReload')); });
+}
+ACT.bkReload = function () { loadBookGrid(); };
+
+function currentRoom() { return BK.grid.rooms.filter(function (r) { return r.roomId === BK.roomId; })[0]; }
+
+function renderBook() {
+  const g = BK.grid;
+  const strip = [];
+  for (let i = 0; i < 14; i++) {
+    const d = addD(g.today, i);
+    strip.push('<button class="date-pill' + (d === BK.date ? ' active' : '') + '" data-act="bkDate" data-date="' + d + '" aria-label="' + esc(dmyLong(d)) + '">' +
+      '<span class="dn">' + (i === 0 ? 'Hari ini' : DAYS_S[dow(d)]) + '</span><span class="dd">' + d.slice(8, 10) + '</span><span class="dm">' + MON_S[Number(d.slice(5, 7)) - 1] + '</span></button>');
+  }
+  const rooms = g.rooms.map(function (r) {
+    return '<button class="room-pick' + (r.roomId === BK.roomId ? ' active' : '') + '" data-act="bkRoom" data-id="' + esc(r.roomId) + '" aria-pressed="' + (r.roomId === BK.roomId) + '">' +
+      '<span class="rn">' + esc(r.name) + '</span><span class="small muted">' + esc([r.location, r.capacity ? r.capacity + ' orang' : ''].filter(String).join(' · ') || '—') + '</span>' +
+      '<span class="small"><span class="chip ' + (r.available ? 'ok' : '') + '">' + r.available + ' slot tersedia</span></span></button>';
+  }).join('');
+  const room = currentRoom();
+  const ed = BK.editing;
+  setMain(
+    '<div class="page-head"><div><h1>' + (ed ? 'Edit tempahan' : 'Tempah bilik') + '</h1><p class="muted">Pilih tarikh, bilik dan satu atau beberapa slot 30 minit yang berturutan.</p></div>' +
+    (ed ? '<button class="btn ghost" data-act="bkCancelEdit">Batal edit</button>' : '') + '</div>' +
+    (ed ? noticeHtml('info', 'Mengedit: ' + ed.programName + ' (' + ed.applicantName + '). Asal: ' + ed.roomName + ', ' + dmy(ed.date) + ' ' + ed.start + '–' + ed.end) : '') +
+    '<div class="book-layout"><div class="book-side"><div class="card"><div class="card-title"><h3>Tarikh</h3>' +
+    '<button class="btn sm ghost" data-act="bkCalToggle" aria-expanded="' + BK.calOpen + '">' + ICON.cal + (BK.calOpen ? 'Tutup kalendar' : 'Kalendar bulanan') + '</button></div>' +
+    '<div class="date-strip">' + strip.join('') + '</div><div id="bk-cal" class="cal mt"' + (BK.calOpen ? '' : ' hidden') + '>' + calendarHtml() + '</div>' +
+    '<p class="small muted" style="margin:.5rem 0 0">Dipilih: <b>' + esc(dmyLong(BK.date)) + '</b></p></div>' +
+    (room && room.hasImage || (room && room.facilities.length) ? '<div class="card"><h3>' + esc(room.name) + '</h3>' +
+      (room.facilities.length ? '<div class="row" style="gap:.35rem">' + room.facilities.map(function (f) { return '<span class="chip">' + esc(f) + '</span>'; }).join('') + '</div>' : '') +
+      (room.hasImage ? '<button class="btn sm ghost mt" data-act="roomImage" data-id="' + esc(room.roomId) + '">' + ICON.image + 'Lihat gambar bilik</button>' : '') + '</div>' : '') +
+    '</div><div class="book-main"><div class="card"><h3>Bilik</h3><div class="room-picks">' + rooms + '</div></div>' +
+    '<div class="card"><div class="card-title"><h3>Slot · ' + esc(dmyLong(BK.date)) + '</h3><span class="small muted nowrap">' + esc(g.opStart + '–' + g.opEnd) + '</span></div>' +
+    '<div class="legend"><span class="chip ok">' + ICON.check + 'Tersedia</span><span class="chip bad">' + ICON.x + 'Ditempah</span>' +
+    '<span class="chip warn">' + ICON.lock + 'Disekat</span><span class="chip sel">' + ICON.dot + 'Dipilih</span></div>' +
+    '<div id="bk-slots">' + slotsHtml() + '</div></div><div id="bk-selbar"></div></div></div>'
+  );
+  renderSelBar();
+}
+
+function slotsHtml() {
+  const room = currentRoom();
+  if (!room || !room.slots.length) return emptyHtml('Tiada slot dalam waktu operasi.', 'clock');
+  return '<div class="slot-grid" role="group" aria-label="Slot masa">' + room.slots.map(function (s, i) {
+    const selected = BK.sel && i >= BK.sel.a && i <= BK.sel.b;
+    const st = selected ? 'SELECTED' : s.status;
+    const ui = { AVAILABLE: ['check', 'Tersedia'], BOOKED: ['x', s.mine ? 'Tempahan anda' : 'Ditempah'], BLOCKED: ['lock', 'Disekat'], SELECTED: ['dot', 'Dipilih'], PAST: ['clock', 'Telah lepas'] }[st];
+    const clickable = s.status === 'AVAILABLE' || (s.status === 'BOOKED' && s.bookingId);
+    const label = s.status === 'BOOKED' ? (s.label + (s.applicant ? ' · ' + s.applicant : '')) : s.status === 'BLOCKED' ? s.label : '';
+    return '<button class="slot ' + st + (s.mine ? ' mine' : '') + '" data-act="bkSlot" data-i="' + i + '"' + (clickable ? '' : ' aria-disabled="true"') +
+      ' aria-pressed="' + !!selected + '" aria-label="' + esc(s.start + ' hingga ' + s.end + ', ' + ui[1] + (label ? ', ' + label : '')) + '">' +
+      '<span class="t">' + esc(s.start) + '</span><span class="s">' + ICON[ui[0]] + esc(ui[1]) + '</span>' + (label ? '<span class="l">' + esc(label) + '</span>' : '') + '</button>';
+  }).join('') + '</div>';
+}
+
+function renderSelBar() {
+  const el = document.getElementById('bk-selbar');
+  if (!el) return;
+  if (!BK.sel) { el.innerHTML = ''; return; }
+  const room = currentRoom();
+  const a = room.slots[BK.sel.a], b = room.slots[BK.sel.b];
+  const n = BK.sel.b - BK.sel.a + 1;
+  el.innerHTML = '<div class="sel-bar"><div><div class="sel-t">' + esc(a.start + ' – ' + b.end) + '</div><div class="small">' + esc(room.name + ' · ' + dmy(BK.date) + ' · ' + n + ' slot (' + (n * 30) + ' minit)') +
+    '</div></div><div class="btn-row"><button class="btn sm ghost" style="color:#fff;border-color:rgba(255,255,255,.4)" data-act="bkClear">Kosongkan</button>' +
+    '<button class="btn sm accent" data-act="bkProceed">Teruskan</button></div></div>';
+}
+
+function rerenderSlots() { document.getElementById('bk-slots').innerHTML = slotsHtml(); renderSelBar(); }
+
+ACT.bkDate = function (d) { BK.date = d.date; BK.sel = null; BK.month = d.date.slice(0, 7); loadBookGrid(); };
+ACT.bkRoom = function (d) { BK.roomId = d.id; BK.sel = null; BK.monthKey = ''; renderBook(); if (BK.calOpen) loadMonth(); };
+ACT.bkClear = function () { BK.sel = null; rerenderSlots(); };
+ACT.bkCancelEdit = function () { BK.editing = null; go('abookings'); };
+ACT.bkCalToggle = function () {
+  BK.calOpen = !BK.calOpen;
+  renderBook();
+  if (BK.calOpen) loadMonth();
+};
+ACT.bkSlot = function (d) {
+  const room = currentRoom();
+  const i = Number(d.i);
+  const s = room.slots[i];
+  if (s.status === 'BOOKED' && s.bookingId) return withBooking(s.bookingId, Bk.detail);
+  if (s.status !== 'AVAILABLE') {
+    if (s.status === 'BOOKED') toast('Slot ini telah ditempah.', 'err');
+    else if (s.status === 'BLOCKED') toast('Slot ini disekat: ' + s.label, 'err');
+    else toast('Slot yang masanya telah lepas tidak boleh ditempah.', 'err');
+    return;
+  }
+  const sel = BK.sel;
+  if (!sel) BK.sel = { a: i, b: i };
+  else if (i >= sel.a && i <= sel.b) {
+    if (sel.a === sel.b) BK.sel = null;
+    else if (i === sel.a) BK.sel = { a: sel.a + 1, b: sel.b };
+    else if (i === sel.b) BK.sel = { a: sel.a, b: sel.b - 1 };
+    else BK.sel = { a: i, b: i };
+  } else {
+    const a = Math.min(i, sel.a), b = Math.max(i, sel.b);
+    const allFree = room.slots.slice(a, b + 1).every(function (x) { return x.status === 'AVAILABLE'; });
+    if (allFree) BK.sel = { a: a, b: b };
+    else { BK.sel = { a: i, b: i }; toast('Slot mesti berturutan tanpa slot yang ditempah atau disekat di antaranya.', 'err'); }
+  }
+  rerenderSlots();
+};
+
+// Kalendar bulanan
+function calendarHtml() {
+  const m = BK.month || BK.date.slice(0, 7);
+  const first = m + '-01';
+  const startPad = (dow(first) + 6) % 7; // Isnin dahulu
+  const nextMonth = addD(first, 32).slice(0, 7) + '-01';
+  const daysIn = Number(addD(nextMonth, -1).slice(8, 10));
+  const md = (BK.monthData && BK.monthKey === m + '|' + BK.roomId) ? BK.monthData : { counts: {}, blocked: {} };
+  const t = BK.grid ? BK.grid.today : today();
+  let cells = ['Isn', 'Sel', 'Rab', 'Kha', 'Jum', 'Sab', 'Ahd'].map(function (x) { return '<div class="cal-dow">' + x + '</div>'; }).join('');
+  for (let i = 0; i < startPad; i++) cells += '<div></div>';
+  for (let day = 1; day <= daysIn; day++) {
+    const d = m + '-' + String(day).padStart(2, '0');
+    const past = d < t;
+    const dots = (md.counts[d] ? '<span class="dot" title="Ada tempahan"></span>' : '') + (md.blocked[d] ? '<span class="dot blk" title="Ada sekatan"></span>' : '');
+    cells += '<button class="cal-day' + (d === t ? ' today' : '') + (d === BK.date ? ' active' : '') + '" data-act="bkDate" data-date="' + d + '"' + (past ? ' disabled' : '') +
+      ' aria-label="' + esc(dmyLong(d)) + (md.counts[d] ? ', ' + md.counts[d] + ' tempahan' : '') + '">' + day + (dots ? '<span class="dots">' + dots + '</span>' : '') + '</button>';
+  }
+  const prevDisabled = m <= t.slice(0, 7);
+  return '<div class="cal-head"><button class="icon-btn" data-act="bkMonth" data-dir="-1" aria-label="Bulan sebelum"' + (prevDisabled ? ' disabled' : '') + '>' + ICON.left + '</button>' +
+    '<b>' + MON_L[Number(m.slice(5, 7)) - 1] + ' ' + m.slice(0, 4) + '</b><button class="icon-btn" data-act="bkMonth" data-dir="1" aria-label="Bulan seterusnya">' + ICON.right + '</button></div>' +
+    '<div class="cal-grid">' + cells + '</div><div class="row small muted mt" style="gap:.75rem"><span><span class="dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--bad)"></span> Ada tempahan</span>' +
+    '<span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#d4a400"></span> Ada sekatan</span></div>';
+}
+function loadMonth() {
+  const key = BK.month + '|' + BK.roomId;
+  if (BK.monthKey === key) return;
+  call('grid.month', { month: BK.month, roomId: BK.roomId }).then(function (r) {
+    BK.monthData = r; BK.monthKey = key;
+    const el = document.getElementById('bk-cal');
+    if (el) el.innerHTML = calendarHtml();
+  }).catch(function () {});
+}
+ACT.bkMonth = function (d) {
+  const first = BK.month + '-01';
+  BK.month = Number(d.dir) > 0 ? addD(first, 32).slice(0, 7) : addD(first, -1).slice(0, 7);
+  const el = document.getElementById('bk-cal');
+  if (el) el.innerHTML = calendarHtml();
+  loadMonth();
+};
+ACT.roomImage = function (d) {
+  openModal({ title: 'Gambar bilik', body: loadingHtml(), wide: true });
+  call('rooms.image', { roomId: d.id }).then(function (r) {
+    setModalBody(r.image ? '<img class="room-img" src="' + esc(r.image) + '" alt="Gambar bilik">' : emptyHtml('Gambar tidak tersedia.', 'image'));
+  }).catch(function (e) { setModalBody(errorHtml(e.error)); });
+};
+
+// Borang tempahan
+ACT.bkProceed = function () {
+  const room = currentRoom();
+  const a = room.slots[BK.sel.a], b = room.slots[BK.sel.b];
+  const ed = BK.editing;
+  const admin = isAdmin();
+  openModal({
+    title: ed ? 'Simpan perubahan tempahan' : 'Sahkan tempahan',
+    body: '<dl class="dl mb"><dt>Bilik</dt><dd>' + esc(room.name) + '</dd><dt>Tarikh</dt><dd>' + esc(dmyLong(BK.date)) + '</dd><dt>Masa</dt><dd>' + esc(a.start + ' – ' + b.end) + '</dd>' +
+      '<dt>Pemohon</dt><dd id="bk-applicant-name">' + esc(ed ? ed.applicantName : S.user.fullName) + '</dd></dl>' +
+      '<form data-form="bkSubmit" id="bk-form" novalidate>' +
+      (admin && !ed ? '<div class="card mb" style="box-shadow:none"><b>Tempah bagi pihak pengguna (pilihan)</b><div class="row mt" style="flex-wrap:nowrap"><input class="input" id="bk-user-q" placeholder="Cari nama atau no. telefon">' +
+        '<button type="button" class="btn ghost" data-act="bkFindUser">' + ICON.search + '</button></div><div id="bk-user-res" class="mt"></div></div>' : '') +
+      field('programName', 'Nama program/aktiviti', { required: true, max: 150, value: ed ? ed.programName : '' }) +
+      field('purpose', 'Tujuan penggunaan', { required: true, max: 500, textarea: true, value: ed ? ed.purpose : '' }) +
+      '</form>',
+    footer: '<button class="btn ghost" data-act="closeModal">Batal</button><button class="btn" data-act="bkSubmitBtn">' + ICON.check + (ed ? 'Simpan' : 'Tempah sekarang') + '</button>'
+  });
+};
+ACT.bkSubmitBtn = function (d, btn) { FORMS.bkSubmit(formData(document.getElementById('bk-form')), null, btn); };
+ACT.bkFindUser = function () {
+  const q = ($('#bk-user-q').value || '').trim();
+  const box = $('#bk-user-res');
+  box.innerHTML = loadingHtml('Mencari…');
+  call('users.list', { q: q, status: 'ACTIVE' }).then(function (list) {
+    if (!list.length) { box.innerHTML = '<p class="small muted">Tiada pengguna aktif ditemui.</p>'; return; }
+    box.innerHTML = '<label class="check"><input type="radio" name="bkApplicant" value="" data-name="' + esc(S.user.fullName) + '" data-change="bkPickUser"' + (!BK.applicant ? ' checked' : '') + '> Saya sendiri</label>' +
+      list.slice(0, 20).map(function (u) {
+        return '<label class="check"><input type="radio" name="bkApplicant" value="' + esc(u.userId) + '" data-name="' + esc(u.fullName) + '" data-change="bkPickUser"' +
+          (BK.applicant && BK.applicant.id === u.userId ? ' checked' : '') + '> ' + esc(u.fullName) + ' <span class="small muted">' + esc(u.phone) + '</span></label>';
+      }).join('');
+  }).catch(function (e) { box.innerHTML = errorHtml(e.error); });
+};
+CHANGE.bkPickUser = function (el) {
+  BK.applicant = el.value ? { id: el.value, name: el.getAttribute('data-name') } : null;
+  $('#bk-applicant-name').textContent = BK.applicant ? BK.applicant.name : S.user.fullName;
+};
+FORMS.bkSubmit = function (v, f, btn) {
+  if (!String(v.programName || '').trim() || !String(v.purpose || '').trim()) return toast('Nama program dan tujuan wajib diisi.', 'err');
+  const room = currentRoom();
+  const payload = {
+    roomId: room.roomId, date: BK.date, start: room.slots[BK.sel.a].start, end: room.slots[BK.sel.b].end,
+    programName: v.programName, purpose: v.purpose
+  };
+  let action = 'bookings.create';
+  if (BK.editing) { action = 'bookings.update'; payload.bookingId = BK.editing.bookingId; }
+  else if (BK.applicant) payload.applicantUserId = BK.applicant.id;
+  busy(btn, call(action, payload)).then(function (b) {
+    BOOKING_CACHE[b.bookingId] = b;
+    const wasEdit = !!BK.editing;
+    BK.sel = null; BK.editing = null; BK.applicant = null; BK.monthKey = '';
+    openModal({
+      title: wasEdit ? 'Tempahan dikemas kini' : 'Tempahan berjaya',
+      body: noticeHtml('ok', wasEdit ? 'Perubahan telah disimpan dan pemohon dimaklumkan.' : 'Tempahan anda telah disahkan secara automatik.') +
+        '<dl class="dl"><dt>Program</dt><dd>' + esc(b.programName) + '</dd><dt>Bilik</dt><dd>' + esc(b.roomName) + '</dd><dt>Tarikh</dt><dd>' + esc(dmyLong(b.date)) +
+        '</dd><dt>Masa</dt><dd>' + esc(b.start + ' – ' + b.end) + '</dd><dt>Pemohon</dt><dd>' + esc(b.applicantName) + '</dd><dt>ID</dt><dd>' + esc(b.bookingId) + '</dd></dl>',
+      footer: '<button class="btn ghost" data-act="bkPrint" data-id="' + esc(b.bookingId) + '">' + ICON.printer + 'Cetak</button>' +
+        '<button class="btn ghost" data-act="go" data-view="' + (isAdmin() ? 'abookings' : 'mine') + '">Senarai tempahan</button>' +
+        '<button class="btn" data-act="closeModal">Tempah lagi</button>',
+      onClose: function () { if (S.view === 'book') { BK.editing = null; loadBookGrid(); } }
+    });
+  }).catch(function (e) {
+    toastErr(e);
+    if (['SLOT_TAKEN', 'SLOT_BLOCKED', 'ROOM_INACTIVE', 'PAST_DATE'].indexOf(e.code) >= 0) {
+      closeModal(); BK.sel = null; loadBookGrid();
+    }
+  });
+};
+
+// ------------------------------------------------------------------ Tempahan Saya
+let MINE_TAB = 'upcoming';
+VIEWS.mine = function () {
+  call('bookings.mine').then(function (r) {
+    cacheBookings(r.upcoming); cacheBookings(r.history);
+    const list = MINE_TAB === 'upcoming' ? r.upcoming : r.history;
+    setMain('<div class="page-head"><div><h1>Tempahan saya</h1><p class="muted">Tempahan akan datang dipaparkan dahulu.</p></div>' +
+      '<button class="btn" data-act="go" data-view="book">' + ICON.plus + 'Tempah</button></div>' +
+      '<div class="tabs" role="tablist"><button class="tab' + (MINE_TAB === 'upcoming' ? ' active' : '') + '" role="tab" data-act="mineTab" data-tab="upcoming">Akan datang (' + r.upcoming.length + ')</button>' +
+      '<button class="tab' + (MINE_TAB === 'history' ? ' active' : '') + '" role="tab" data-act="mineTab" data-tab="history">Terdahulu & dibatalkan (' + r.history.length + ')</button></div>' +
+      (list.length ? '<div class="cards">' + list.map(function (b) { return bookingCard(b); }).join('') + '</div>'
+        : emptyHtml(MINE_TAB === 'upcoming' ? 'Tiada tempahan akan datang.' : 'Tiada rekod terdahulu.', 'list')));
+  }).catch(function (e) { setMain(errorHtml(e.error, 'retryView')); });
+};
+ACT.mineTab = function (d) { MINE_TAB = d.tab; VIEWS.mine(); };
+
+// ------------------------------------------------------------------ Profil
+VIEWS.profile = function () {
+  call('me.get').then(function (u) {
+    S.user = u; setBell(u.unread);
+    setMain('<div class="page-head"><h1>Profil</h1></div>' +
+      '<div class="card"><div class="row" style="flex-wrap:nowrap"><div class="avatar">' + esc(initials(u.fullName)) + '</div><div class="grow"><div style="font-weight:750">' + esc(u.fullName) +
+      '</div><div class="small muted">' + esc(u.phone) + ' · ' + esc(u.email) + '</div></div>' + roleChip(u.role) + '</div>' +
+      '<div class="row mt">' + (u.emailVerified ? '<span class="chip ok">' + ICON.check + 'Emel disahkan</span>'
+        : '<span class="chip warn">' + ICON.alert + 'Emel belum disahkan</span><button class="btn sm ghost" data-act="meResend">' + ICON.mail + 'Hantar semula pautan</button>') + '</div></div>' +
+      '<div class="card"><h2>Maklumat peribadi</h2><form data-form="meUpdate" novalidate>' +
+      field('fullName', 'Nama penuh', { required: true, max: 100, value: u.fullName }) +
+      field('phone', 'Nombor telefon (ID login)', { readonly: true, value: u.phone, hint: 'Nombor telefon tidak boleh diubah sendiri. Hubungi pentadbir jika perlu.' }) +
+      field('email', 'Alamat emel', { required: true, type: 'email', max: 254, value: u.email, hint: 'Jika emel ditukar, pautan pengesahan baharu akan dihantar.' }) +
+      '<div class="btn-row end"><button class="btn" type="submit">Simpan</button></div></form></div>' +
+      '<div class="card"><h2>Keselamatan akaun</h2><form data-form="mePassword" novalidate>' +
+      pwField('current', 'Kata laluan semasa') + '<div class="grid-2">' +
+      pwField('password', 'Kata laluan baharu', { ac: 'new-password', hint: 'Sekurang-kurangnya 8 aksara, huruf dan nombor.' }) +
+      pwField('confirm', 'Sahkan kata laluan baharu', { ac: 'new-password' }) + '</div>' +
+      '<div class="btn-row end"><button class="btn" type="submit">Tukar kata laluan</button></div></form></div>' +
+      '<div class="card"><h2>Paparan</h2><div class="row between"><span>Mod gelap</span><button class="btn ghost" data-act="toggleTheme">' + ICON.moon + 'Tukar mod</button></div></div>' +
+      '<div class="card"><button class="btn danger block" data-act="logout">' + ICON.logout + 'Log keluar</button></div>');
+  }).catch(function (e) { setMain(errorHtml(e.error, 'retryView')); });
+};
+FORMS.meUpdate = function (v, f, btn) {
+  const emailChanged = v.email.trim().toLowerCase() !== String(S.user.email).toLowerCase();
+  const run = function () {
+    busy(btn, call('me.update', { fullName: v.fullName, email: v.email })).then(function (u) {
+      S.user = u;
+      toast(emailChanged ? 'Profil disimpan. Sila sahkan emel baharu melalui pautan yang dihantar.' : 'Profil disimpan.');
+      VIEWS.profile();
+    }).catch(toastErr);
+  };
+  if (!emailChanged) return run();
+  confirmDialog('Tukar emel', 'Emel baharu perlu disahkan sebelum boleh digunakan untuk notifikasi dan reset kata laluan. Teruskan?').then(function (ok) { if (ok) run(); });
+};
+FORMS.mePassword = function (v, f, btn) {
+  if (v.password !== v.confirm) return toast('Pengesahan kata laluan tidak sepadan.', 'err');
+  busy(btn, call('me.changePassword', v)).then(function (r) { setToken(r.token); f.reset(); toast(r.message); }).catch(toastErr);
+};
+ACT.meResend = function (d, btn) { busy(btn, call('me.resendVerification')).then(function (r) { toast(r.message); }).catch(toastErr); };
+
+// ------------------------------------------------------------------ Notifikasi
+VIEWS.notifications = function () {
+  call('notifications.list').then(function (r) {
+    setBell(r.unread);
+    setMain('<div class="page-head"><div><h1>Notifikasi</h1><p class="muted">' + r.unread + ' belum dibaca</p></div>' +
+      (r.unread ? '<button class="btn ghost" data-act="notifAll">' + ICON.check + 'Tanda semua dibaca</button>' : '') + '</div>' +
+      (r.items.length ? '<div class="list">' + r.items.map(function (n) {
+        return '<div class="item click' + (n.read ? '' : ' unread') + '" data-act="notifOpen" data-id="' + esc(n.id) + '" data-rel="' + esc(n.relatedId) + '" data-read="' + n.read + '">' +
+          '<div class="grow"><div class="row between" style="flex-wrap:nowrap"><span class="title">' + esc(n.title) + '</span><span class="xs muted nowrap">' + esc(dtShow(n.at)) + '</span></div>' +
+          '<div class="small" style="white-space:pre-line">' + esc(n.message) + '</div>' +
+          '<div class="xs muted mt" style="margin-top:.25rem">' + (n.read ? 'Dibaca' : '<b>Belum dibaca</b>') +
+          (n.emailStatus && n.emailStatus !== 'NOT_REQUIRED' ? ' · Emel: ' + esc({ SENT: 'dihantar', FAILED: 'gagal', QUEUED: 'dalam ringkasan' }[n.emailStatus] || n.emailStatus) : '') + '</div></div></div>';
+      }).join('') + '</div>' : emptyHtml('Tiada notifikasi.', 'bell')));
+  }).catch(function (e) { setMain(errorHtml(e.error, 'retryView')); });
+};
+ACT.notifAll = function (d, btn) { busy(btn, call('notifications.markRead', { all: true })).then(function (r) { setBell(r.unread); VIEWS.notifications(); }).catch(toastErr); };
+ACT.notifOpen = function (d, el) {
+  if (d.read !== 'true') {
+    call('notifications.markRead', { ids: [d.id] }).then(function (r) { setBell(r.unread); el.classList.remove('unread'); el.setAttribute('data-read', 'true'); }).catch(function () {});
+  }
+  if (d.rel && d.rel.indexOf('BK-') === 0) withBooking(d.rel, Bk.detail);
+};
+</script>

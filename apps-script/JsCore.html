@@ -1,0 +1,463 @@
+<script>
+'use strict';
+/* =====================================================================
+   SMART ROOM BOOKING — teras frontend
+   - Semua data melalui google.script.run.api(action, token, payload)
+   - Token sesi disimpan dalam sessionStorage (hilang apabila tab ditutup).
+     localStorage TIDAK digunakan (Seksyen 3).
+   - Semua output teks melalui esc() untuk elak XSS.
+   ===================================================================== */
+const BOOT = window.__BOOT || {};
+const S = { token: null, user: null, config: null, view: '', params: {}, unread: 0, poll: null };
+try { S.token = sessionStorage.getItem('srb_t') || null; } catch (e) { S.token = null; }
+
+function setToken(t) {
+  S.token = t || null;
+  try { if (t) sessionStorage.setItem('srb_t', t); else sessionStorage.removeItem('srb_t'); } catch (e) { /* abaikan */ }
+}
+
+/** Panggil API backend. Pulangkan Promise data atau reject {error, code, details}. */
+function call(action, payload) {
+  return new Promise(function (resolve, reject) {
+    google.script.run
+      .withSuccessHandler(function (res) {
+        if (!res) return reject({ error: 'Tiada respons daripada pelayan.', code: 'NO_RESPONSE' });
+        if (res.ok) return resolve(res.data);
+        if (res.code === 'SESSION_EXPIRED' || res.code === 'ACCOUNT_INACTIVE') {
+          if (S.user) handleSessionEnd(res.error);
+        }
+        reject(res);
+      })
+      .withFailureHandler(function (err) {
+        console.error(err);
+        reject({ error: 'Sambungan ke pelayan gagal. Semak internet anda dan cuba lagi.', code: 'NETWORK' });
+      })
+      .api(action, S.token, payload || {});
+  });
+}
+
+function handleSessionEnd(msg) {
+  stopPolling();
+  setToken(null);
+  S.user = null;
+  closeModal();
+  Auth.renderLogin({ error: msg || 'Sesi anda telah tamat. Sila log masuk semula.' });
+}
+
+// ------------------------------------------------------------------ Utiliti
+function esc(s) {
+  return String(s === null || s === undefined ? '' : s).replace(/[&<>"'`]/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c];
+  });
+}
+function $(sel, root) { return (root || document).querySelector(sel); }
+function $all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+
+const DAYS_S = ['Ahd', 'Isn', 'Sel', 'Rab', 'Kha', 'Jum', 'Sab'];
+const DAYS_L = ['Ahad', 'Isnin', 'Selasa', 'Rabu', 'Khamis', 'Jumaat', 'Sabtu'];
+const MON_S = ['Jan', 'Feb', 'Mac', 'Apr', 'Mei', 'Jun', 'Jul', 'Ogo', 'Sep', 'Okt', 'Nov', 'Dis'];
+const MON_L = ['Januari', 'Februari', 'Mac', 'April', 'Mei', 'Jun', 'Julai', 'Ogos', 'September', 'Oktober', 'November', 'Disember'];
+const STATES = ['Johor', 'Kedah', 'Kelantan', 'Melaka', 'Negeri Sembilan', 'Pahang', 'Perak', 'Perlis', 'Pulau Pinang', 'Sabah',
+  'Sarawak', 'Selangor', 'Terengganu', 'W.P. Kuala Lumpur', 'W.P. Labuan', 'W.P. Putrajaya'];
+
+function parseD(s) { const p = s.split('-').map(Number); return new Date(Date.UTC(p[0], p[1] - 1, p[2])); }
+function fmtD(d) { return d.toISOString().slice(0, 10); }
+function addD(s, n) { const d = parseD(s); d.setUTCDate(d.getUTCDate() + n); return fmtD(d); }
+function dow(s) { return parseD(s).getUTCDay(); }
+function dmy(s) { return s && s.length >= 10 ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : (s || ''); }
+function dmyLong(s) { return s ? DAYS_L[dow(s)] + ', ' + dmy(s) : ''; }
+function dtShow(s) { return s ? dmy(s.slice(0, 10)) + (s.length > 10 ? ' ' + s.slice(11, 16) : '') : '-'; }
+function today() { return (S.config && S.config.today) || fmtD(new Date()); }
+function initials(name) { return String(name || '?').trim().split(/\s+/).slice(0, 2).map(function (w) { return w[0]; }).join('').toUpperCase(); }
+function timeOptions(selected, fromMin, toMin) {
+  let out = '';
+  for (let m = fromMin || 0; m <= (toMin === undefined ? 23 * 60 + 30 : toMin); m += 30) {
+    const t = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+    out += '<option value="' + t + '"' + (t === selected ? ' selected' : '') + '>' + t + '</option>';
+  }
+  return out;
+}
+function tMin(t) { return Number(t.slice(0, 2)) * 60 + Number(t.slice(3)); }
+
+// ------------------------------------------------------------------ Ikon
+function svgI(p) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + p + '</svg>'; }
+const ICON = {
+  home: svgI('<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>'),
+  cal: svgI('<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>'),
+  list: svgI('<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>'),
+  user: svgI('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>'),
+  users: svgI('<circle cx="9" cy="8" r="4"/><path d="M1 21c0-4 4-6 8-6s8 2 8 6"/><path d="M17 4a4 4 0 010 8M23 21c0-3-2-5-5-6"/>'),
+  bell: svgI('<path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/>'),
+  grid: svgI('<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>'),
+  door: svgI('<path d="M3 21h18"/><path d="M6 21V3h12v18"/><circle cx="14" cy="12" r="1"/>'),
+  more: svgI('<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>'),
+  check: svgI('<path d="M20 6L9 17l-5-5"/>'),
+  x: svgI('<path d="M18 6L6 18M6 6l12 12"/>'),
+  lock: svgI('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/>'),
+  dot: svgI('<circle cx="12" cy="12" r="5" fill="currentColor"/>'),
+  clock: svgI('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+  pin: svgI('<path d="M12 21s-7-6-7-11a7 7 0 0114 0c0 5-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>'),
+  block: svgI('<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>'),
+  chart: svgI('<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>'),
+  shield: svgI('<path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"/>'),
+  db: svgI('<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>'),
+  gear: svgI('<circle cx="12" cy="12" r="3"/><path d="M12 1v3M12 20v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M1 12h3M20 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>'),
+  logout: svgI('<path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/>'),
+  plus: svgI('<path d="M12 5v14M5 12h14"/>'),
+  edit: svgI('<path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.1 2.1 0 013 3L12 15l-4 1 1-4z"/>'),
+  eye: svgI('<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z"/><circle cx="12" cy="12" r="3"/>'),
+  eyeOff: svgI('<path d="M17.9 17.9A10 10 0 0112 20c-7 0-11-8-11-8a18 18 0 015.1-5.9M9.9 4.2A9 9 0 0112 4c7 0 11 8 11 8a18 18 0 01-2.2 3.2M1 1l22 22"/>'),
+  info: svgI('<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>'),
+  alert: svgI('<path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 17h.01"/>'),
+  download: svgI('<path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/>'),
+  printer: svgI('<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>'),
+  image: svgI('<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>'),
+  left: svgI('<path d="M15 18l-6-6 6-6"/>'),
+  right: svgI('<path d="M9 18l6-6-6-6"/>'),
+  moon: svgI('<path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/>'),
+  refresh: svgI('<path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.5 9a9 9 0 0114.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0020.5 15"/>'),
+  search: svgI('<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>'),
+  mail: svgI('<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 6l-10 7L2 6"/>')
+};
+
+// ------------------------------------------------------------------ Tema
+function applyTheme() {
+  let pref = '';
+  try { pref = sessionStorage.getItem('srb_theme') || ''; } catch (e) { pref = ''; }
+  const dark = pref ? pref === 'dark' : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+}
+function toggleTheme() {
+  const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  try { sessionStorage.setItem('srb_theme', next); } catch (e) { /* abaikan */ }
+  applyTheme();
+}
+
+// ------------------------------------------------------------------ Komponen UI
+function loadingHtml(msg) { return '<div class="loading"><div class="spinner"></div><span>' + esc(msg || 'Memuatkan…') + '</span></div>'; }
+function emptyHtml(msg, icon) { return '<div class="empty">' + (ICON[icon] || ICON.info) + '<div>' + esc(msg) + '</div></div>'; }
+function errorHtml(msg, retryAct) {
+  return '<div class="notice bad">' + ICON.alert + '<div class="grow">' + esc(msg || 'Ralat berlaku.') +
+    (retryAct ? '<div class="mt"><button class="btn sm ghost" data-act="' + esc(retryAct) + '">' + ICON.refresh + 'Cuba lagi</button></div>' : '') + '</div></div>';
+}
+function noticeHtml(type, msg) { return '<div class="notice ' + type + '">' + (type === 'ok' ? ICON.check : type === 'info' ? ICON.info : ICON.alert) + '<div>' + esc(msg) + '</div></div>'; }
+function bookingChip(st) {
+  return st === 'CONFIRMED' ? '<span class="chip ok">' + ICON.check + 'Disahkan</span>' : '<span class="chip bad">' + ICON.x + 'Dibatalkan</span>';
+}
+const ACC_LABEL = { PENDING_VERIFICATION: 'Belum disahkan', ACTIVE: 'Aktif', INACTIVE: 'Tidak aktif', SUSPENDED: 'Digantung' };
+function accountChip(st) {
+  const cls = { PENDING_VERIFICATION: 'sel', ACTIVE: 'ok', INACTIVE: '', SUSPENDED: 'bad' }[st] || '';
+  return '<span class="chip ' + cls + '">' + esc(ACC_LABEL[st] || st) + '</span>';
+}
+function roleChip(r) { return r === 'ADMIN' ? '<span class="chip dark">ADMIN</span>' : '<span class="chip">USER</span>'; }
+function logoHtml() {
+  const c = S.config || {};
+  if (c.logo) return '<img src="' + esc(c.logo) + '" alt="Logo sekolah">';
+  return '<span class="logo-ph" aria-hidden="true">' + esc(initials(c.school ? c.school.name : 'S R B')) + '</span>';
+}
+function pwField(name, label, opts) {
+  opts = opts || {};
+  return '<label class="field"><span>' + esc(label) + (opts.optional ? '' : ' <span class="req">*</span>') + '</span><div class="pw-wrap">' +
+    '<input class="input" type="password" name="' + esc(name) + '" autocomplete="' + esc(opts.ac || 'current-password') + '" ' + (opts.optional ? '' : 'required') + ' maxlength="128">' +
+    '<button type="button" class="pw-toggle" data-act="pwToggle" aria-label="Tunjuk kata laluan">' + ICON.eye + '</button></div>' +
+    (opts.hint ? '<small>' + esc(opts.hint) + '</small>' : '') + '</label>';
+}
+function field(name, label, opts) {
+  opts = opts || {};
+  const attrs = (opts.required ? ' required' : '') + (opts.readonly ? ' readonly' : '') + (opts.max ? ' maxlength="' + opts.max + '"' : '') +
+    (opts.ac ? ' autocomplete="' + esc(opts.ac) + '"' : '') + (opts.inputmode ? ' inputmode="' + esc(opts.inputmode) + '"' : '') +
+    (opts.placeholder ? ' placeholder="' + esc(opts.placeholder) + '"' : '') + (opts.min !== undefined ? ' min="' + esc(opts.min) + '"' : '');
+  const input = opts.textarea
+    ? '<textarea class="input" name="' + esc(name) + '"' + attrs + '>' + esc(opts.value || '') + '</textarea>'
+    : '<input class="input" type="' + esc(opts.type || 'text') + '" name="' + esc(name) + '" value="' + esc(opts.value === undefined ? '' : opts.value) + '"' + attrs + '>';
+  return '<label class="field"><span>' + esc(label) + (opts.required ? ' <span class="req">*</span>' : '') + '</span>' + input +
+    (opts.hint ? '<small>' + esc(opts.hint) + '</small>' : '') + '</label>';
+}
+function formData(form) {
+  const out = {};
+  $all('input, select, textarea', form).forEach(function (el) {
+    if (!el.name || el.disabled) return;
+    if (el.type === 'checkbox') {
+      if (el.name.slice(-2) === '[]') {
+        const k = el.name.slice(0, -2);
+        out[k] = out[k] || [];
+        if (el.checked) out[k].push(el.value);
+      } else out[el.name] = el.checked;
+    } else if (el.type === 'radio') {
+      if (el.checked) out[el.name] = el.value;
+    } else if (el.type !== 'file') {
+      out[el.name] = el.value;
+    }
+  });
+  return out;
+}
+
+/** Jalankan promise sambil butang menunjukkan status sibuk. */
+function busy(btn, promise) {
+  if (!btn) return promise;
+  const html = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span><span>Sila tunggu…</span>';
+  return promise.finally(function () { btn.disabled = false; btn.innerHTML = html; });
+}
+
+function toast(msg, type) {
+  const box = document.getElementById('toast');
+  const el = document.createElement('div');
+  el.className = 'toast ' + (type || 'ok');
+  el.innerHTML = '<span class="ti">' + (type === 'err' ? ICON.alert : ICON.check) + '</span><div>' + esc(msg) + '</div>';
+  box.appendChild(el);
+  setTimeout(function () { el.remove(); }, type === 'err' ? 6000 : 3500);
+}
+function toastErr(e) { toast((e && e.error) || 'Ralat berlaku.', 'err'); }
+
+// ------------------------------------------------------------------ Modal
+let __modalClose = null;
+function openModal(o) {
+  const root = document.getElementById('modal-root');
+  root.innerHTML = '<div class="modal-backdrop" data-act="modalBackdrop"><div class="modal' + (o.wide ? ' wide' : '') +
+    '" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="modal-head"><h3 id="modal-title">' + esc(o.title) +
+    '</h3><button class="icon-btn" data-act="closeModal" aria-label="Tutup">' + ICON.x + '</button></div><div class="modal-body" id="modal-body">' +
+    (o.body || '') + '</div>' + (o.footer ? '<div class="modal-foot" id="modal-foot">' + o.footer + '</div>' : '') + '</div></div>';
+  __modalClose = o.onClose || null;
+  const first = $('.modal input, .modal select, .modal textarea, .modal .btn', root);
+  if (first && first.focus) setTimeout(function () { first.focus(); }, 30);
+}
+function closeModal() {
+  const root = document.getElementById('modal-root');
+  if (!root.innerHTML) return;
+  root.innerHTML = '';
+  const fn = __modalClose; __modalClose = null;
+  if (fn) fn();
+}
+function setModalBody(html) { const b = document.getElementById('modal-body'); if (b) b.innerHTML = html; }
+
+/** Dialog pengesahan. opts.input = { label, required, textarea } -> pulangkan teks. */
+function confirmDialog(title, message, opts) {
+  opts = opts || {};
+  return new Promise(function (resolve) {
+    let done = false;
+    const finish = function (v) { if (done) return; done = true; resolve(v); };
+    openModal({
+      title: title,
+      body: '<p>' + esc(message) + '</p>' + (opts.html || '') + (opts.input ? '<form data-form="confirmForm" id="confirm-form">' +
+        field('value', opts.input.label, { required: opts.input.required, textarea: opts.input.textarea, max: 300 }) + '</form>' : ''),
+      footer: '<button class="btn ghost" data-act="closeModal">Batal</button><button class="btn ' + (opts.danger ? 'danger' : '') +
+        '" data-act="confirmOk">' + esc(opts.okLabel || 'Ya, teruskan') + '</button>',
+      onClose: function () { finish(false); }
+    });
+    ACT.confirmOk = function () {
+      let value = true;
+      if (opts.input) {
+        const f = document.getElementById('confirm-form');
+        value = (formData(f).value || '').trim();
+        if (opts.input.required && !value) { toast(opts.input.label + ' wajib diisi.', 'err'); return; }
+      }
+      done = true;
+      closeModal();
+      resolve(value);
+    };
+    FORMS.confirmForm = function () { ACT.confirmOk(); };
+  });
+}
+
+// ------------------------------------------------------------------ Fail
+function readImageFile(input, maxBytes) {
+  return new Promise(function (resolve, reject) {
+    const f = input.files && input.files[0];
+    if (!f) return resolve(null);
+    if (['image/png', 'image/jpeg', 'image/webp', 'image/gif'].indexOf(f.type) < 0) return reject({ error: 'Jenis fail tidak dibenarkan. Guna PNG, JPG, WEBP atau GIF.' });
+    if (f.size > maxBytes) return reject({ error: 'Saiz fail melebihi had ' + Math.round(maxBytes / 1024) + ' KB.' });
+    const r = new FileReader();
+    r.onload = function () { const url = String(r.result); resolve({ name: f.name, mimeType: f.type, base64: url.split(',')[1], dataUrl: url }); };
+    r.onerror = function () { reject({ error: 'Fail tidak dapat dibaca.' }); };
+    r.readAsDataURL(f);
+  });
+}
+function downloadBase64(name, mime, b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 2000);
+}
+
+// ------------------------------------------------------------------ Pengendali acara (delegasi)
+const ACT = {};
+const FORMS = {};
+const CHANGE = {};
+document.addEventListener('click', function (e) {
+  const el = e.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  const fn = ACT[el.getAttribute('data-act')];
+  if (!fn) return;
+  // Hanya halang tindakan lalai untuk butang/pautan; checkbox/radio dalam modal mesti kekal berfungsi.
+  if (el.tagName === 'BUTTON' || el.tagName === 'A') e.preventDefault();
+  fn(el.dataset, el, e);
+});
+document.addEventListener('submit', function (e) {
+  const f = e.target;
+  const fn = FORMS[f.getAttribute('data-form')];
+  if (!fn) return;
+  e.preventDefault();
+  fn(formData(f), f, f.querySelector('[type="submit"]'));
+});
+document.addEventListener('change', function (e) {
+  const el = e.target.closest('[data-change]');
+  if (!el) return;
+  const fn = CHANGE[el.getAttribute('data-change')];
+  if (fn) fn(el, e);
+});
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeModal(); });
+
+ACT.closeModal = function () { closeModal(); };
+ACT.modalBackdrop = function (d, el, e) { if (e.target === el) closeModal(); };
+ACT.pwToggle = function (d, el) {
+  const input = el.parentNode.querySelector('input');
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  el.innerHTML = show ? ICON.eyeOff : ICON.eye;
+  el.setAttribute('aria-label', show ? 'Sembunyi kata laluan' : 'Tunjuk kata laluan');
+};
+ACT.go = function (d) { go(d.view, d.id ? { id: d.id } : {}); };
+ACT.toggleTheme = function () { toggleTheme(); };
+ACT.logout = function () {
+  confirmDialog('Log keluar', 'Anda pasti mahu log keluar?', { okLabel: 'Log keluar' }).then(function (ok) {
+    if (!ok) return;
+    call('auth.logout').catch(function () {}).then(function () {
+      stopPolling(); setToken(null); S.user = null;
+      Auth.renderLogin({ info: 'Anda telah log keluar.' });
+    });
+  });
+};
+
+// ------------------------------------------------------------------ Shell & navigasi
+const USER_NAV = [
+  { view: 'home', label: 'Home', icon: 'home' },
+  { view: 'book', label: 'Tempah', icon: 'cal' },
+  { view: 'mine', label: 'Tempahan', icon: 'list' },
+  { view: 'profile', label: 'Profil', icon: 'user' }
+];
+const ADMIN_NAV = [
+  { view: 'dashboard', label: 'Dashboard', icon: 'grid' },
+  { view: 'abookings', label: 'Tempahan', icon: 'list' },
+  { view: 'rooms', label: 'Bilik', icon: 'door' },
+  { view: 'users', label: 'Pengguna', icon: 'users' },
+  { view: 'more', label: 'Lain-lain', icon: 'more', mob: true }
+];
+const ADMIN_MORE = [
+  { view: 'book', label: 'Tempah Bilik', icon: 'cal' },
+  { view: 'blocks', label: 'Sekatan Slot', icon: 'block' },
+  { view: 'reports', label: 'Laporan', icon: 'chart' },
+  { view: 'notifications', label: 'Notifikasi', icon: 'bell' },
+  { view: 'audit', label: 'Audit Log', icon: 'shield' },
+  { view: 'backup', label: 'Backup & Restore', icon: 'db' },
+  { view: 'settings', label: 'Tetapan', icon: 'gear' },
+  { view: 'profile', label: 'Profil Saya', icon: 'user' }
+];
+const VIEW_PARENT = { blocks: 'more', reports: 'more', audit: 'more', backup: 'more', settings: 'more', notifications: 'more', profile: 'more', book: 'more' };
+const VIEWS = {};
+
+function isAdmin() { return S.user && S.user.role === 'ADMIN'; }
+
+function renderShell() {
+  const c = S.config || {};
+  const admin = isAdmin();
+  const navBtn = function (n, extraCls) {
+    return '<button class="nav-item ' + (extraCls || '') + '" data-act="go" data-view="' + n.view + '"><span class="nav-ic">' + ICON[n.icon] + '</span><span>' + esc(n.label) + '</span></button>';
+  };
+  let nav = '';
+  if (admin) {
+    nav = ADMIN_NAV.map(function (n) { return navBtn(n, n.mob ? 'mob-only' : ''); }).join('') + '<div class="nav-sep desk-only"></div>' +
+      ADMIN_MORE.map(function (n) { return navBtn(n, 'desk-only'); }).join('') +
+      '<button class="nav-item desk-only" data-act="logout"><span class="nav-ic">' + ICON.logout + '</span><span>Logout</span></button>';
+  } else {
+    nav = USER_NAV.map(function (n) { return navBtn(n); }).join('') +
+      '<div class="nav-sep desk-only"></div>' + navBtn({ view: 'notifications', label: 'Notifikasi', icon: 'bell' }, 'desk-only') +
+      '<button class="nav-item desk-only" data-act="logout"><span class="nav-ic">' + ICON.logout + '</span><span>Logout</span></button>';
+  }
+  document.getElementById('app').innerHTML =
+    '<header class="app-header"><div class="brand">' + logoHtml() + '<div style="min-width:0"><div class="school">' + esc(c.school ? c.school.name : '') +
+    '</div><div class="sys">SMART ROOM BOOKING</div></div></div><div class="row" style="gap:.25rem;flex-wrap:nowrap">' +
+    '<button class="icon-btn" data-act="toggleTheme" aria-label="Tukar mod terang/gelap">' + ICON.moon + '</button>' +
+    '<button class="icon-btn" data-act="go" data-view="notifications" aria-label="Notifikasi">' + ICON.bell +
+    '<span class="badge-count" id="bell-count"' + (S.unread ? '' : ' hidden') + '>' + (S.unread > 99 ? '99+' : S.unread) + '</span></button></div></header>' +
+    '<nav class="nav" aria-label="Navigasi utama">' + nav + '</nav><main id="main" class="content"></main>';
+}
+
+function setActiveNav() {
+  const v = S.view;
+  $all('.nav-item[data-view]').forEach(function (b) {
+    const bv = b.getAttribute('data-view');
+    const desk = b.classList.contains('desk-only');
+    const on = bv === v || (!desk && isAdmin() && VIEW_PARENT[v] === bv && !(v === 'profile' && !isAdmin()));
+    b.classList.toggle('active', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
+}
+
+function setBell(n) {
+  S.unread = n || 0;
+  const el = document.getElementById('bell-count');
+  if (!el) return;
+  el.textContent = S.unread > 99 ? '99+' : S.unread;
+  el.hidden = !S.unread;
+}
+
+function setMain(html) {
+  const m = document.getElementById('main');
+  if (m) m.innerHTML = '<div class="wrap">' + html + '</div>';
+}
+
+function go(view, params) {
+  if (!S.user) return Auth.renderLogin();
+  if (!VIEWS[view]) view = isAdmin() ? 'dashboard' : 'home';
+  if (!document.getElementById('main')) renderShell();
+  S.view = view;
+  S.params = params || {};
+  closeModal();
+  setActiveNav();
+  window.scrollTo(0, 0);
+  setMain(loadingHtml());
+  try { VIEWS[view](S.params); } catch (e) { console.error(e); setMain(errorHtml('Paparan gagal dimuatkan.')); }
+}
+
+function startPolling() {
+  stopPolling();
+  S.poll = setInterval(function () {
+    if (!S.user || document.visibilityState !== 'visible') return;
+    call('me.get').then(function (u) { S.user = u; setBell(u.unread); }).catch(function () {});
+  }, 120000);
+}
+function stopPolling() { if (S.poll) clearInterval(S.poll); S.poll = null; }
+
+// ------------------------------------------------------------------ Mula
+const App = {
+  start: function () {
+    applyTheme();
+    call('public.config').then(function (cfg) {
+      S.config = cfg;
+      if (BOOT.tokenAction) return Auth.renderToken();
+      if (!cfg.setupCompleted) return Setup.render();
+      if (S.token) {
+        return call('me.get').then(function (u) { S.user = u; S.unread = u.unread; App.enter(); })
+          .catch(function () { setToken(null); Auth.renderLogin(); });
+      }
+      Auth.renderLogin();
+    }).catch(function (e) {
+      document.getElementById('app').innerHTML = '<div class="auth-wrap"><div class="auth-card">' + errorHtml(e.error, 'reload') + '</div></div>';
+    });
+  },
+  enter: function (view) {
+    renderShell();
+    go(view || (isAdmin() ? 'dashboard' : 'home'));
+    startPolling();
+  },
+  refreshConfig: function () {
+    return call('public.config').then(function (cfg) { S.config = cfg; return cfg; });
+  }
+};
+ACT.reload = function () { App.start(); };
+</script>

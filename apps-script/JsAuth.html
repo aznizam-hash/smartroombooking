@@ -1,0 +1,253 @@
+<script>
+'use strict';
+/* =====================================================================
+   Halaman awam: First-Time Setup, login, daftar, lupa kata laluan,
+   pengesahan emel, reset kata laluan, terima jemputan.
+   ===================================================================== */
+
+function authLayout(inner, wide) {
+  const c = S.config || {};
+  const sc = c.school || {};
+  return '<div class="auth-wrap"><div class="auth-card' + (wide ? ' wide' : '') + '"><div class="auth-brand">' + logoHtml() +
+    (sc.name ? '<h1>' + esc(sc.name) + '</h1>' : '') + '<div class="sys">SMART ROOM BOOKING</div>' +
+    (sc.motto ? '<div class="motto">' + esc(sc.motto) + '</div>' : '') + '</div>' + inner + '</div>' +
+    '<div class="auth-foot">SMART ROOM BOOKING · v' + esc(c.version || '') + '</div></div>';
+}
+function renderAuth(inner, wide) {
+  stopPolling();
+  closeModal();
+  document.getElementById('app').innerHTML = authLayout(inner, wide);
+  window.scrollTo(0, 0);
+}
+
+const Auth = {
+  renderLogin: function (msg) {
+    msg = msg || {};
+    renderAuth(
+      (msg.error ? noticeHtml('bad', msg.error) : '') + (msg.info ? noticeHtml('ok', msg.info) : '') +
+      '<div id="login-extra"></div>' +
+      '<form data-form="login" novalidate>' +
+      field('phone', 'Nombor telefon', { required: true, ac: 'username', inputmode: 'tel', placeholder: '0123456789', max: 20 }) +
+      pwField('password', 'Kata laluan') +
+      '<button class="btn block" type="submit">Log Masuk</button></form>' +
+      '<div class="auth-links"><button class="btn link" data-act="authNav" data-to="register">Daftar akaun baharu</button>' +
+      '<button class="btn link" data-act="authNav" data-to="forgot">Lupa kata laluan?</button>' +
+      '<button class="btn link small" data-act="authNav" data-to="resend">Hantar semula pautan pengesahan emel</button></div>'
+    );
+  },
+
+  renderRegister: function () {
+    const domains = (S.config.allowedDomains || []);
+    renderAuth(
+      '<h2>Daftar akaun</h2><p class="muted small">Akaun baharu didaftarkan sebagai USER. Pautan pengesahan akan dihantar ke emel anda.</p>' +
+      (domains.length ? noticeHtml('info', 'Sekolah hanya membenarkan emel domain: ' + domains.join(', ')) : '') +
+      '<form data-form="register" novalidate>' +
+      field('fullName', 'Nama penuh', { required: true, max: 100, ac: 'name' }) +
+      field('phone', 'Nombor telefon', { required: true, inputmode: 'tel', placeholder: '0123456789', max: 20, ac: 'tel', hint: 'Nombor telefon ialah ID login anda dan tidak boleh diubah sendiri.' }) +
+      field('email', 'Alamat emel', { required: true, type: 'email', max: 254, ac: 'email' }) +
+      pwField('password', 'Kata laluan', { ac: 'new-password', hint: 'Sekurang-kurangnya ' + (S.config.passwordMin || 8) + ' aksara, mengandungi huruf dan nombor.' }) +
+      pwField('confirm', 'Sahkan kata laluan', { ac: 'new-password' }) +
+      '<button class="btn block" type="submit">Daftar</button></form>' +
+      '<div class="auth-links"><button class="btn link" data-act="authNav" data-to="login">Sudah ada akaun? Log masuk</button></div>'
+    );
+  },
+
+  renderForgot: function () {
+    renderAuth(
+      '<h2>Lupa kata laluan</h2><p class="muted small">Masukkan alamat emel berdaftar. Jika akaun wujud dan emel telah disahkan, pautan reset akan dihantar.</p>' +
+      '<form data-form="forgot" novalidate>' + field('email', 'Alamat emel', { required: true, type: 'email', ac: 'email' }) +
+      '<button class="btn block" type="submit">Hantar pautan reset</button></form>' +
+      '<div class="auth-links"><button class="btn link" data-act="authNav" data-to="login">Kembali ke log masuk</button></div>'
+    );
+  },
+
+  renderResend: function (email) {
+    renderAuth(
+      '<h2>Hantar semula pengesahan</h2><p class="muted small">Untuk akaun yang belum mengesahkan emel atau belum menerima jemputan.</p>' +
+      '<form data-form="resend" novalidate>' + field('email', 'Alamat emel', { required: true, type: 'email', ac: 'email', value: email || '' }) +
+      '<button class="btn block" type="submit">Hantar semula</button></form>' +
+      '<div class="auth-links"><button class="btn link" data-act="authNav" data-to="login">Kembali ke log masuk</button></div>'
+    );
+  },
+
+  /** Halaman dari pautan emel: ?action=verify|reset|invite&token=... */
+  renderToken: function () {
+    const a = BOOT.tokenAction;
+    const info = BOOT.tokenInfo || {};
+    const back = '<div class="auth-links"><button class="btn link" data-act="authNav" data-to="login">Pergi ke log masuk</button></div>';
+    if (!info.valid) {
+      return renderAuth(noticeHtml('bad', info.message || 'Pautan tidak sah.') +
+        (a === 'reset' ? '<button class="btn block" data-act="authNav" data-to="forgot">Mohon pautan reset baharu</button>'
+          : '<button class="btn block" data-act="authNav" data-to="resend">Mohon pautan baharu</button>') + back);
+    }
+    if (a === 'verify') {
+      return renderAuth('<h2>Sahkan emel</h2><p>Hai ' + esc(info.name) + ', klik butang di bawah untuk mengesahkan alamat emel anda.</p>' +
+        '<button class="btn block" data-act="doVerify">Sahkan Emel Saya</button>' + back);
+    }
+    renderAuth('<h2>' + (a === 'invite' ? 'Tetapkan kata laluan' : 'Reset kata laluan') + '</h2>' +
+      (a === 'invite' ? '<p>Hai ' + esc(info.name) + ', tetapkan kata laluan untuk mengaktifkan akaun anda. ID login anda ialah <b>' + esc(info.phone) + '</b>.</p>'
+        : '<p>Hai ' + esc(info.name) + ', masukkan kata laluan baharu.</p>') +
+      '<form data-form="setPassword" novalidate>' +
+      pwField('password', 'Kata laluan baharu', { ac: 'new-password', hint: 'Sekurang-kurangnya ' + (S.config.passwordMin || 8) + ' aksara, mengandungi huruf dan nombor.' }) +
+      pwField('confirm', 'Sahkan kata laluan', { ac: 'new-password' }) +
+      '<button class="btn block" type="submit">Simpan kata laluan</button></form>' + back);
+  }
+};
+
+ACT.authNav = function (d) {
+  if (BOOT.tokenAction) { BOOT.tokenAction = null; }
+  if (!S.config.setupCompleted) return Setup.render();
+  ({ login: Auth.renderLogin, register: Auth.renderRegister, forgot: Auth.renderForgot, resend: Auth.renderResend })[d.to]();
+};
+
+FORMS.login = function (v, f, btn) {
+  if (!v.phone || !v.password) return toast('Masukkan nombor telefon dan kata laluan.', 'err');
+  busy(btn, call('auth.login', { phone: v.phone, password: v.password })).then(function (r) {
+    setToken(r.token);
+    S.user = r.user;
+    return call('me.get').then(function (u) { S.user = u; S.unread = u.unread; App.enter(); });
+  }).catch(function (e) {
+    if (e.code === 'ACCOUNT_UNVERIFIED') {
+      $('#login-extra').innerHTML = noticeHtml('warn', e.error) +
+        '<button class="btn ghost block mb" data-act="resendFromLogin" data-email="' + esc((e.details && e.details.email) || '') + '">' + ICON.mail + 'Hantar semula pautan pengesahan</button>';
+    } else toastErr(e);
+  });
+};
+ACT.resendFromLogin = function (d) { Auth.renderResend(d.email); };
+
+FORMS.register = function (v, f, btn) {
+  if (v.password !== v.confirm) return toast('Pengesahan kata laluan tidak sepadan.', 'err');
+  busy(btn, call('auth.register', v)).then(function (r) {
+    renderAuth(noticeHtml('ok', r.message) +
+      (r.emailStatus !== 'SENT' ? noticeHtml('warn', 'Emel pengesahan mungkin gagal dihantar. Cuba "Hantar semula pautan pengesahan" atau hubungi pentadbir.') : '') +
+      '<button class="btn block" data-act="authNav" data-to="login">Pergi ke log masuk</button>' +
+      '<div class="auth-links"><button class="btn link" data-act="authNav" data-to="resend">Tidak menerima emel?</button></div>');
+  }).catch(toastErr);
+};
+
+FORMS.forgot = function (v, f, btn) {
+  busy(btn, call('auth.forgot', v)).then(function (r) {
+    renderAuth(noticeHtml('ok', r.message) + '<p class="muted small">Pautan reset hanya sah untuk tempoh yang terhad dan boleh digunakan sekali sahaja.</p>' +
+      '<button class="btn block" data-act="authNav" data-to="login">Kembali ke log masuk</button>');
+  }).catch(toastErr);
+};
+
+FORMS.resend = function (v, f, btn) {
+  busy(btn, call('auth.resendVerification', v)).then(function (r) {
+    renderAuth(noticeHtml('ok', r.message) + '<button class="btn block" data-act="authNav" data-to="login">Kembali ke log masuk</button>');
+  }).catch(toastErr);
+};
+
+ACT.doVerify = function (d, btn) {
+  busy(btn, call('auth.verifyEmail', { token: BOOT.token })).then(function (r) {
+    BOOT.tokenAction = null;
+    Auth.renderLogin({ info: r.message });
+  }).catch(function (e) { renderAuth(noticeHtml('bad', e.error) + '<button class="btn block" data-act="authNav" data-to="resend">Mohon pautan baharu</button>'); });
+};
+
+FORMS.setPassword = function (v, f, btn) {
+  if (v.password !== v.confirm) return toast('Pengesahan kata laluan tidak sepadan.', 'err');
+  const action = BOOT.tokenAction === 'invite' ? 'auth.acceptInvite' : 'auth.resetPassword';
+  busy(btn, call(action, { token: BOOT.token, password: v.password, confirm: v.confirm })).then(function (r) {
+    BOOT.tokenAction = null;
+    Auth.renderLogin({ info: r.message });
+  }).catch(toastErr);
+};
+
+/* ---------------------------------------------------------------------
+   First-Time Setup Wizard (Seksyen 5)
+   --------------------------------------------------------------------- */
+const Setup = {
+  step: 1,
+  data: { school: {}, opStart: '07:30', opEnd: '18:00', allowedDomains: '', rooms: 'Bilik Seminar\nBilik Teori PPKI', logo: null },
+
+  render: function () {
+    const c = S.config;
+    const s = Setup.step;
+    const d = Setup.data;
+    const steps = '<div class="steps" aria-label="Langkah ' + s + ' daripada 3">' + [1, 2, 3].map(function (i) {
+      return '<div class="step ' + (i < s ? 'done' : i === s ? 'cur' : '') + '"></div>';
+    }).join('') + '</div>';
+    let body = '';
+    if (s === 1) {
+      body = '<h2>1. Profil sekolah</h2><p class="muted small">Maklumat ini dipaparkan pada halaman login, emel dan laporan.</p>' +
+        '<form data-form="setup1" novalidate><div class="grid-2">' +
+        field('schoolName', 'Nama sekolah', { required: true, max: 150, value: d.school.schoolName }) +
+        field('schoolMotto', 'Motto/slogan', { max: 200, value: d.school.schoolMotto }) + '</div>' +
+        field('schoolAddress', 'Alamat sekolah', { max: 300, value: d.school.schoolAddress }) +
+        '<div class="grid-2">' + field('district', 'Daerah', { max: 100, value: d.school.district }) +
+        '<label class="field"><span>Negeri</span><select class="input" name="state"><option value="">— Pilih —</option>' +
+        STATES.map(function (x) { return '<option' + (d.school.state === x ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select></label>' +
+        field('schoolPhone', 'No. telefon sekolah', { max: 30, inputmode: 'tel', value: d.school.schoolPhone }) +
+        field('schoolEmail', 'Emel sekolah', { type: 'email', max: 254, value: d.school.schoolEmail }) + '</div>' +
+        '<label class="field"><span>Logo sekolah (pilihan, maks. 500 KB)</span><input class="input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-change="setupLogo"></label>' +
+        '<div id="logo-prev">' + (d.logo ? '<img class="logo-preview" src="' + esc(d.logo.dataUrl) + '" alt="Pratonton logo">' : '') + '</div>' +
+        '<div class="btn-row end mt"><button class="btn" type="submit">Seterusnya</button></div></form>';
+    } else if (s === 2) {
+      body = '<h2>2. Waktu operasi, domain emel dan bilik</h2>' +
+        '<form data-form="setup2" novalidate><div class="grid-2">' +
+        '<label class="field"><span>Waktu mula</span><select class="input" name="opStart">' + timeOptions(d.opStart, 0, 23 * 60) + '</select></label>' +
+        '<label class="field"><span>Waktu tamat</span><select class="input" name="opEnd">' + timeOptions(d.opEnd, 30, 23 * 60 + 30) + '</select></label></div>' +
+        '<p class="small muted">Tempoh slot tetap 30 minit. Operasi setiap hari.</p>' +
+        field('allowedDomains', 'Domain emel yang dibenarkan (pilihan)', { value: d.allowedDomains, placeholder: 'contoh: moe-dl.edu.my', hint: 'Pisahkan dengan koma. Biarkan kosong untuk membenarkan semua emel.' }) +
+        field('rooms', 'Bilik permulaan (satu bilik setiap baris)', { textarea: true, value: d.rooms, hint: 'Boleh ditambah atau diubah kemudian dalam modul Bilik.' }) +
+        '<div class="btn-row end mt"><button type="button" class="btn ghost" data-act="setupBack">Kembali</button><button class="btn" type="submit">Seterusnya</button></div></form>';
+    } else {
+      body = '<h2>3. ADMIN pertama</h2>' +
+        (c.setupCodeConfigured ? '' : noticeHtml('warn', 'Kod setup belum ditetapkan. Pemilik salinan perlu menambah Script Property "SETUP_CODE" dalam Apps Script (Project Settings > Script Properties) sebelum langkah ini boleh diselesaikan.')) +
+        '<form data-form="setup3" novalidate>' +
+        field('fullName', 'Nama penuh', { required: true, max: 100, ac: 'name' }) +
+        '<div class="grid-2">' + field('phone', 'Nombor telefon (ID login)', { required: true, inputmode: 'tel', max: 20, ac: 'tel' }) +
+        field('email', 'Alamat emel', { required: true, type: 'email', max: 254, ac: 'email' }) + '</div>' +
+        '<div class="grid-2">' + pwField('password', 'Kata laluan', { ac: 'new-password' }) + pwField('confirm', 'Sahkan kata laluan', { ac: 'new-password' }) + '</div>' +
+        pwField('setupCode', 'Kod setup rahsia', { ac: 'off', hint: 'Kod yang ditetapkan oleh pemilik salinan dalam Script Properties. Kod ini dipadam selepas setup berjaya.' }) +
+        '<div class="btn-row end mt"><button type="button" class="btn ghost" data-act="setupBack">Kembali</button><button class="btn" type="submit">Lengkapkan Setup</button></div></form>';
+    }
+    renderAuth('<h2 style="text-align:center">First-Time Setup</h2><p class="muted small" style="text-align:center">Pemasangan baharu dikesan. Lengkapkan tetapan sekolah dan cipta ADMIN pertama.</p>' + steps + body, true);
+  },
+
+  showResult: function (health) {
+    const list = health.checks.map(function (c) {
+      return '<li><span class="chip ' + (c.ok ? 'ok' : (c.critical ? 'bad' : 'warn')) + '">' + (c.ok ? ICON.check + 'OK' : ICON.alert + (c.critical ? 'Gagal' : 'Amaran')) +
+        '</span><div><b>' + esc(c.name) + '</b><div class="small muted">' + esc(c.detail) + '</div></div></li>';
+    }).join('');
+    renderAuth(noticeHtml(health.ok ? 'ok' : 'warn', health.ok ? 'Setup berjaya. Sistem sedia digunakan.' : 'Setup selesai tetapi health check menemui isu. Semak senarai di bawah.') +
+      '<h3>Health check</h3><ul class="health">' + list + '</ul>' +
+      '<button class="btn block mt" data-act="setupDone">Pergi ke log masuk</button>', true);
+  }
+};
+
+CHANGE.setupLogo = function (el) {
+  readImageFile(el, 500 * 1024).then(function (img) {
+    Setup.data.logo = img;
+    $('#logo-prev').innerHTML = img ? '<img class="logo-preview" src="' + esc(img.dataUrl) + '" alt="Pratonton logo">' : '';
+  }).catch(function (e) { el.value = ''; toastErr(e); });
+};
+FORMS.setup1 = function (v) {
+  if (!String(v.schoolName || '').trim()) return toast('Nama sekolah wajib diisi.', 'err');
+  Setup.data.school = v; Setup.step = 2; Setup.render();
+};
+FORMS.setup2 = function (v) {
+  if (tMin(v.opEnd) <= tMin(v.opStart)) return toast('Waktu tamat mesti selepas waktu mula.', 'err');
+  Setup.data.opStart = v.opStart; Setup.data.opEnd = v.opEnd; Setup.data.allowedDomains = v.allowedDomains; Setup.data.rooms = v.rooms;
+  Setup.step = 3; Setup.render();
+};
+ACT.setupBack = function () { Setup.step = Math.max(1, Setup.step - 1); Setup.render(); };
+FORMS.setup3 = function (v, f, btn) {
+  if (v.password !== v.confirm) return toast('Pengesahan kata laluan tidak sepadan.', 'err');
+  const d = Setup.data;
+  const payload = {
+    setupCode: v.setupCode,
+    school: d.school,
+    opStart: d.opStart, opEnd: d.opEnd,
+    allowedDomains: d.allowedDomains,
+    initialRooms: String(d.rooms || '').split('\n').map(function (x) { return x.trim(); }).filter(String),
+    logo: d.logo ? { name: d.logo.name, mimeType: d.logo.mimeType, base64: d.logo.base64 } : null,
+    admin: { fullName: v.fullName, phone: v.phone, email: v.email, password: v.password, confirm: v.confirm }
+  };
+  busy(btn, call('setup.complete', payload)).then(function (r) { Setup.showResult(r.health); }).catch(toastErr);
+};
+ACT.setupDone = function () {
+  App.refreshConfig().then(function () { Auth.renderLogin({ info: 'Log masuk menggunakan akaun ADMIN yang baru dicipta.' }); });
+};
+</script>
