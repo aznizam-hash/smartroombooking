@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <meta name="theme-color" content="#203A32">
+  <?!= include_('Styles'); ?>
+</head>
+<body>
+  <div id="app" aria-live="polite">
+    <div class="splash"><div style="text-align:center"><div class="spinner"></div><div class="sys">SMART ROOM BOOKING</div></div></div>
+  </div>
+  <div id="modal-root"></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <div id="print-root"></div>
+  <script>window.__BOOT = <?!= bootJson ?>;</script>
+  <?!= include_('JsCore'); ?>
+  <?!= include_('JsAuth'); ?>
+  <?!= include_('JsUser'); ?>
+  <?!= include_('JsAdmin'); ?>
+  <script>App.start();</script>
+</body>
+</html>
