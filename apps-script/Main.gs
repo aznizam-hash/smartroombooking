@@ -2,6 +2,7 @@
  * Titik masuk Web App: doGet (halaman) dan api (semua panggilan frontend).
  *
  * Frontend memanggil:  google.script.run.api(action, sessionToken, payload)
+ * PWA (GitHub Pages)  :  POST /exec dengan badan JSON {action, token, payload} -> doPost
  * Setiap route menetapkan tahap akses yang disemak di backend:
  *   none    : boleh dipanggil bila-bila
  *   setup   : hanya sebelum setup selesai
@@ -24,6 +25,7 @@ const ROUTES = {
   'auth.forgot': { auth: 'public', fn: forgotPassword_, write: true },
   'auth.resetPassword': { auth: 'public', fn: resetPassword_, write: true },
   'auth.acceptInvite': { auth: 'public', fn: acceptInvite_, write: true },
+  'auth.tokenPreview': { auth: 'none', fn: tokenPreviewApi_ },
   'auth.logout': { auth: 'user', fn: logout_ },
 
   'me.get': { auth: 'user', fn: meGet_ },
@@ -83,6 +85,7 @@ const ROUTES = {
   'settings.updateSchool': { auth: 'profile', fn: settingsUpdateSchool_, write: true },
   'settings.updateDomains': { auth: 'profile', fn: settingsUpdateDomains_, write: true },
   'settings.updateResetMinutes': { auth: 'profile', fn: settingsUpdateResetMinutes_, write: true },
+  'settings.updatePwaUrl': { auth: 'profile', fn: settingsUpdatePwaUrl_, write: true },
   'health.check': { auth: 'admin', fn: healthCheckApi_ }
 };
 
@@ -149,6 +152,27 @@ function doGet(e) {
     .setTitle(APP.SYSTEM_NAME)
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
+}
+
+/**
+ * API JSON untuk frontend PWA yang dihoskan di luar Apps Script.
+ * Klien menghantar Content-Type text/plain (elak CORS preflight).
+ * Token sesi dihantar dalam badan, bukan cookie, jadi tiada risiko CSRF.
+ */
+function doPost(e) {
+  let out;
+  try {
+    const raw = e && e.postData && e.postData.contents ? String(e.postData.contents) : '';
+    if (raw.length > APP.MAX_POST_CHARS) {
+      out = { ok: false, error: 'Permintaan terlalu besar.', code: 'TOO_LARGE' };
+    } else {
+      const body = JSON.parse(raw || '{}');
+      out = api(body.action, body.token, body.payload);
+    }
+  } catch (err) {
+    out = { ok: false, error: 'Permintaan tidak sah.', code: 'BAD_REQUEST' };
+  }
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
 
 /** Digunakan dalam templat Index.html sahaja (dijalankan di server). */

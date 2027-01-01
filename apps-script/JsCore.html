@@ -2,12 +2,30 @@
 'use strict';
 /* =====================================================================
    SMART ROOM BOOKING — teras frontend
-   - Semua data melalui google.script.run.api(action, token, payload)
+   - Dalam Apps Script: data melalui google.script.run.api(action, token, payload)
+   - Dalam PWA (window.SRB_CONFIG.apiUrl): POST JSON ke URL /exec (doPost)
    - Token sesi disimpan dalam sessionStorage (hilang apabila tab ditutup).
      localStorage TIDAK digunakan (Seksyen 3).
    - Semua output teks melalui esc() untuk elak XSS.
    ===================================================================== */
-const BOOT = window.__BOOT || {};
+const SRB = window.SRB_CONFIG || {};
+const IS_PWA = !!SRB.apiUrl;
+const BOOT = window.__BOOT || bootFromUrl();
+
+/** PWA: pautan emel (?action=verify|reset|invite&token=...) dibaca di klien, kemudian dibuang dari URL. */
+function bootFromUrl() {
+  const b = {};
+  try {
+    const q = new URLSearchParams(location.search);
+    const a = q.get('action');
+    if (['verify', 'reset', 'invite'].indexOf(a) >= 0 && q.get('token')) {
+      b.tokenAction = a;
+      b.token = q.get('token').slice(0, 128);
+    }
+    if (q.has('token') || q.has('action')) history.replaceState(null, '', location.pathname);
+  } catch (e) { /* abaikan */ }
+  return b;
+}
 const S = { token: null, user: null, config: null, view: '', params: {}, unread: 0, poll: null };
 try { S.token = sessionStorage.getItem('srb_t') || null; } catch (e) { S.token = null; }
 
@@ -18,20 +36,29 @@ function setToken(t) {
 
 /** Panggil API backend. Pulangkan Promise data atau reject {error, code, details}. */
 function call(action, payload) {
+  const NET = { error: 'Sambungan ke pelayan gagal. Semak internet anda dan cuba lagi.', code: 'NETWORK' };
+  function handle(res, resolve, reject) {
+    if (!res) return reject({ error: 'Tiada respons daripada pelayan.', code: 'NO_RESPONSE' });
+    if (res.ok) return resolve(res.data);
+    if (res.code === 'SESSION_EXPIRED' || res.code === 'ACCOUNT_INACTIVE') {
+      if (S.user) handleSessionEnd(res.error);
+    }
+    reject(res);
+  }
   return new Promise(function (resolve, reject) {
+    if (IS_PWA) {
+      if (navigator.onLine === false) return reject({ error: 'Tiada sambungan internet. Sila sambung dan cuba lagi.', code: 'OFFLINE' });
+      // text/plain = "simple request": tiada CORS preflight (Apps Script tidak menyokong OPTIONS)
+      fetch(SRB.apiUrl, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: action, token: S.token, payload: payload || {} }) })
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function (res) { handle(res, resolve, reject); })
+        .catch(function (err) { console.error(err); reject(NET); });
+      return;
+    }
     google.script.run
-      .withSuccessHandler(function (res) {
-        if (!res) return reject({ error: 'Tiada respons daripada pelayan.', code: 'NO_RESPONSE' });
-        if (res.ok) return resolve(res.data);
-        if (res.code === 'SESSION_EXPIRED' || res.code === 'ACCOUNT_INACTIVE') {
-          if (S.user) handleSessionEnd(res.error);
-        }
-        reject(res);
-      })
-      .withFailureHandler(function (err) {
-        console.error(err);
-        reject({ error: 'Sambungan ke pelayan gagal. Semak internet anda dan cuba lagi.', code: 'NETWORK' });
-      })
+      .withSuccessHandler(function (res) { handle(res, resolve, reject); })
+      .withFailureHandler(function (err) { console.error(err); reject(NET); })
       .api(action, S.token, payload || {});
   });
 }
@@ -433,12 +460,67 @@ function startPolling() {
 }
 function stopPolling() { if (S.poll) clearInterval(S.poll); S.poll = null; }
 
+// ------------------------------------------------------------------ PWA: pasang & offline
+let INSTALL_EVT = null;
+function isStandalone() {
+  try { return window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; } catch (e) { return false; }
+}
+function isIos() { return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
+window.addEventListener('beforeinstallprompt', function (e) {
+  e.preventDefault();
+  INSTALL_EVT = e;
+  $all('[data-install-slot]').forEach(function (el) { el.innerHTML = installInner(); });
+});
+window.addEventListener('appinstalled', function () { INSTALL_EVT = null; toast('Aplikasi dipasang.'); });
+function installInner() {
+  const c = S.config || {};
+  if (!IS_PWA) {
+    return c.pwaUrl ? '<a class="btn ghost sm" href="' + esc(c.pwaUrl) + '" target="_blank" rel="noopener">' + ICON.download + 'Buka versi aplikasi (boleh dipasang)</a>' : '';
+  }
+  if (isStandalone()) return '<span class="small muted">Anda sedang menggunakan aplikasi yang dipasang.</span>';
+  if (INSTALL_EVT) return '<button class="btn sm" data-act="installApp">' + ICON.download + 'Pasang aplikasi</button>';
+  if (isIos()) return '<span class="small muted">Untuk pasang: buka dalam Safari, tekan butang Kongsi, kemudian <b>Add to Home Screen</b>.</span>';
+  return '<span class="small muted">Untuk pasang: buka menu pelayar dan pilih <b>Install app</b> atau <b>Add to Home screen</b>.</span>';
+}
+function installSlotHtml() { return '<div data-install-slot>' + installInner() + '</div>'; }
+ACT.installApp = function () {
+  if (!INSTALL_EVT) return;
+  const ev = INSTALL_EVT;
+  INSTALL_EVT = null;
+  ev.prompt();
+  ev.userChoice.finally(function () { $all('[data-install-slot]').forEach(function (el) { el.innerHTML = installInner(); }); });
+};
+function setOfflineBar() {
+  let bar = document.getElementById('offline-bar');
+  if (navigator.onLine !== false) { if (bar) bar.remove(); return; }
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'offline-bar';
+    bar.setAttribute('role', 'status');
+    bar.textContent = 'Tiada sambungan internet. Tempahan dan kemas kini memerlukan internet.';
+    document.body.appendChild(bar);
+  }
+}
+window.addEventListener('online', setOfflineBar);
+window.addEventListener('offline', setOfflineBar);
+
 // ------------------------------------------------------------------ Mula
 const App = {
   start: function () {
     applyTheme();
+    setOfflineBar();
+    if (IS_PWA === false && window.SRB_CONFIG) {
+      document.getElementById('app').innerHTML = '<div class="auth-wrap"><div class="auth-card">' +
+        errorHtml('PWA belum dikonfigurasi. Isi apiUrl dalam config.js dengan URL Web App (/exec) sekolah anda.') + '</div></div>';
+      return;
+    }
     call('public.config').then(function (cfg) {
       S.config = cfg;
+      if (BOOT.tokenAction && IS_PWA && !BOOT.tokenInfo) {
+        return call('auth.tokenPreview', { action: BOOT.tokenAction, token: BOOT.token })
+          .catch(function (e) { return { valid: false, message: e.error }; })
+          .then(function (info) { BOOT.tokenInfo = info; Auth.renderToken(); });
+      }
       if (BOOT.tokenAction) return Auth.renderToken();
       if (!cfg.setupCompleted) return Setup.render();
       if (S.token) {

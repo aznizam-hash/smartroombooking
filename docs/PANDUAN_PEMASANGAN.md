@@ -53,6 +53,9 @@ Setiap sekolah ada salinan Google Sheets, projek Apps Script, folder Drive dan U
 - Log masuk sebagai ADMIN. Semak **Tetapan > Health check**.
 - Kongsi Web app URL kepada guru, staf dan AKP untuk mendaftar.
 
+### 7. (Pilihan) Versi PWA
+Untuk aplikasi yang boleh dipasang di telefon (ikon skrin utama, tanpa banner Google), ikut `docs/PANDUAN_PWA.md`.
+
 ## C. Selepas pemasangan
 
 | Perkara | Lokasi |

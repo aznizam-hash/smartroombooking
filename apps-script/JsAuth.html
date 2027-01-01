@@ -11,7 +11,7 @@ function authLayout(inner, wide) {
   return '<div class="auth-wrap"><div class="auth-card' + (wide ? ' wide' : '') + '"><div class="auth-brand">' + logoHtml() +
     (sc.name ? '<h1>' + esc(sc.name) + '</h1>' : '') + '<div class="sys">SMART ROOM BOOKING</div>' +
     (sc.motto ? '<div class="motto">' + esc(sc.motto) + '</div>' : '') + '</div>' + inner + '</div>' +
-    '<div class="auth-foot">SMART ROOM BOOKING · v' + esc(c.version || '') + '</div></div>';
+    '<div class="auth-foot">' + installSlotHtml() + '<div>SMART ROOM BOOKING · v' + esc(c.version || '') + '</div></div></div>';
 }
 function renderAuth(inner, wide) {
   stopPolling();

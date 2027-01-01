@@ -234,6 +234,10 @@ function createContext(opts) {
       getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' })
     },
     HtmlService: {},
+    ContentService: {
+      MimeType: { JSON: 'application/json' },
+      createTextOutput: (c) => { const o = { content: String(c), mime: 'text/plain', setMimeType: (m) => { o.mime = m; return o; }, getContent: () => o.content }; return o; }
+    },
     UrlFetchApp: { fetch: () => ({ getResponseCode: () => 200, getBlob: () => makeBlob([1, 2, 3], 'application/xlsx', 'x') }) }
   };
   vm.createContext(ctx);

@@ -221,6 +221,12 @@ function webAppUrl_() {
   try { return ScriptApp.getService().getUrl() || ''; } catch (e) { return ''; }
 }
 
+/** URL yang pengguna buka: URL PWA jika ditetapkan, jika tidak URL Web App. */
+function appUrl_() {
+  return getSetting_('PwaUrl', '') || webAppUrl_();
+}
+
 function tokenLink_(action, token) {
-  return webAppUrl_() + '?action=' + action + '&token=' + token;
+  const base = appUrl_();
+  return base + (base.indexOf('?') >= 0 ? '&' : '?') + 'action=' + action + '&token=' + token;
 }

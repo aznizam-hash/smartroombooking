@@ -489,6 +489,10 @@ VIEWS.settings = function () {
       (can ? '<div class="btn-row end"><button class="btn" type="submit">Simpan domain</button></div>' : '') + '</form>' +
       '<form data-form="resetMinSave" class="mt" novalidate>' + field('minutes', 'Tempoh luput pautan reset kata laluan (minit)', Object.assign({ type: 'number', value: s.resetMinutes, min: 10, inputmode: 'numeric', hint: 'Antara 10 hingga 1440 minit. Lalai 30 minit.' }, ro)) +
       (can ? '<div class="btn-row end"><button class="btn" type="submit">Simpan</button></div>' : '') + '</form></div>' +
+      '<div class="card"><h2>Aplikasi (PWA)</h2>' +
+      '<form data-form="pwaSave" novalidate>' + field('pwaUrl', 'URL PWA sekolah', Object.assign({ type: 'url', value: s.pwaUrl, max: 300, placeholder: 'kosong = guna URL Web App', hint: 'Contoh: https://sekolah.github.io/smartroombooking/. Pautan dalam emel (pengesahan, jemputan, reset) akan dibuka dalam PWA.' }, ro)) +
+      (can ? '<div class="btn-row end"><button class="btn" type="submit">Simpan URL PWA</button></div>' : '') + '</form>' +
+      (s.webAppUrl ? '<p class="small muted mt">URL Web App (/exec) untuk config.js PWA:</p><p class="small" style="word-break:break-all"><code>' + esc(s.webAppUrl) + '</code></p>' : '') + '</div>' +
       '<div class="card"><h2>Maklumat sistem</h2><dl class="dl"><dt>Sistem</dt><dd>SMART ROOM BOOKING</dd><dt>Versi</dt><dd>' + esc(s.systemVersion) + '</dd><dt>Backup terakhir</dt><dd>' +
       esc(s.lastBackupAt ? dtShow(s.lastBackupAt) + ' (' + s.lastBackupStatus + ')' : '-') + '</dd></dl><div id="health-out" class="mt"></div></div>');
   }).catch(function (e) { setMain(errorHtml(e.error, 'retryView')); });
@@ -518,6 +522,9 @@ FORMS.domainsSave = function (v, f, btn) {
   busy(btn, call('settings.updateDomains', v)).then(function (r) { toast('Domain disimpan: ' + (r.allowedDomains || 'semua domain dibenarkan')); App.refreshConfig(); }).catch(toastErr);
 };
 FORMS.resetMinSave = function (v, f, btn) { busy(btn, call('settings.updateResetMinutes', v)).then(function (r) { toast('Tempoh luput reset: ' + r.resetMinutes + ' minit.'); }).catch(toastErr); };
+FORMS.pwaSave = function (v, f, btn) {
+  busy(btn, call('settings.updatePwaUrl', v)).then(function (r) { toast(r.pwaUrl ? 'URL PWA disimpan.' : 'URL PWA dikosongkan. Pautan emel guna URL Web App.'); App.refreshConfig(); }).catch(toastErr);
+};
 ACT.healthCheck = function (d, btn) {
   busy(btn, call('health.check')).then(function (h) {
     const el = document.getElementById('health-out');

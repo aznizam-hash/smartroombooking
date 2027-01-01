@@ -3,6 +3,9 @@
  * google.script.run palsu yang memanggil backend (mock) melalui HTTP.
  * Untuk ujian UI sahaja — bukan untuk produksi.
  *
+ * Juga menghidangkan PWA (folder pwa/) di /pwa/ dengan config.js yang
+ * menghala ke /exec (meniru doPost Apps Script).
+ *
  *   node tests/preview-server.js [port]
  */
 'use strict';
@@ -13,6 +16,9 @@ const { URL } = require('url');
 const { createContext } = require('./gas-mock');
 
 const DIR = path.join(__dirname, '..', 'apps-script');
+const PWA = path.join(__dirname, '..', 'pwa');
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
 const env = createContext({ quiet: true });
 env.props.set('SETUP_CODE', process.env.SETUP_CODE || 'KOD-UJIAN-123');
 
@@ -55,6 +61,34 @@ const server = http.createServer((req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(out));
     });
+    return;
+  }
+  if (req.method === 'POST' && url.pathname === '/exec') {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      const out = env.run(`doPost({ postData: { contents: ${JSON.stringify(body)} } })`);
+      res.writeHead(200, { 'Content-Type': out.mime });
+      res.end(out.getContent());
+    });
+    return;
+  }
+  if (url.pathname === '/pwa') { res.writeHead(301, { Location: '/pwa/' + url.search }); res.end(); return; }
+  if (url.pathname.startsWith('/pwa/')) {
+    if (url.pathname === '/pwa/config.js') {
+      res.writeHead(200, { 'Content-Type': MIME['.js'], 'Cache-Control': 'no-store' });
+      res.end("window.SRB_CONFIG = { apiUrl: '/exec' };");
+      return;
+    }
+    const rel = url.pathname.slice(5) || 'index.html';
+    const file = path.normalize(path.join(PWA, rel));
+    if (!file.startsWith(PWA) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      if (!fs.existsSync(file) && !path.extname(rel)) { res.writeHead(200, { 'Content-Type': MIME['.html'] }); res.end(fs.readFileSync(path.join(PWA, 'index.html'))); return; }
+      if (fs.existsSync(file) && fs.statSync(file).isDirectory()) { res.writeHead(200, { 'Content-Type': MIME['.html'] }); res.end(fs.readFileSync(path.join(PWA, 'index.html'))); return; }
+      res.writeHead(404); res.end('404'); return;
+    }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+    res.end(fs.readFileSync(file));
     return;
   }
   if (url.pathname === '/__outbox') {

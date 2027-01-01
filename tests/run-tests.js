@@ -446,6 +446,44 @@ test('Input berbahaya disimpan sebagai teks (tiada formula injection)', () => {
   assert.ok(sheet.textFormatted(row._row, 8), 'sel diformat teks');
 });
 
+// ---------------------------------------------------------------- PWA
+const post = (body) => {
+  const o = env.run(`doPost({ postData: { contents: ${JSON.stringify(typeof body === 'string' ? body : JSON.stringify(body))} } })`);
+  assert.strictEqual(o.mime, 'application/json');
+  return JSON.parse(o.getContent());
+};
+
+test('doPost: API JSON untuk PWA sama seperti api()', () => {
+  const c = post({ action: 'public.config' });
+  assert.strictEqual(c.ok, true);
+  assert.strictEqual(c.data.school.name, 'SMK Mengkarak');
+  const me = post({ action: 'me.get', token: S.admin, payload: {} });
+  assert.strictEqual(me.data.role, 'ADMIN');
+  assert.strictEqual(post({ action: 'users.list', token: '', payload: {} }).code, 'SESSION_EXPIRED');
+  assert.strictEqual(post('bukan json{').code, 'BAD_REQUEST');
+  assert.strictEqual(post({ action: 'x'.repeat(10) }).code, 'BAD_ACTION');
+});
+
+test('URL PWA: validasi, hanya profile ADMIN, pautan emel guna URL PWA', () => {
+  err(env.api('settings.updatePwaUrl', S.admin, { pwaUrl: 'http://tak-selamat.com/' }), 'VALIDATION');
+  err(env.api('settings.updatePwaUrl', S.admin, { pwaUrl: 'https://x.com/"><script>' }), 'VALIDATION');
+  err(env.api('settings.updatePwaUrl', S.siti, { pwaUrl: 'https://x.github.io/srb/' }), 'FORBIDDEN');
+  ok(env.api('settings.updatePwaUrl', S.admin, { pwaUrl: 'https://sekolah.github.io/srb/' }));
+  assert.strictEqual(ok(env.api('public.config')).pwaUrl, 'https://sekolah.github.io/srb/');
+  ok(env.api('auth.forgot', '', { email: 'admin@moe.edu.my' }));
+  const last = env.outbox[env.outbox.length - 1];
+  assert.ok(last.body.indexOf('https://sekolah.github.io/srb/?action=reset&token=') >= 0, last.body);
+  // tokenPreview API (PWA) untuk token ini
+  const tok = lastLink(env, 'reset');
+  const pv = ok(env.api('auth.tokenPreview', '', { action: 'reset', token: tok }));
+  assert.strictEqual(pv.valid, true);
+  assert.strictEqual(ok(env.api('auth.tokenPreview', '', { action: 'reset', token: 'a'.repeat(64) })).valid, false);
+  err(env.api('auth.tokenPreview', '', { action: 'hack', token: tok }), 'VALIDATION');
+  ok(env.api('settings.updatePwaUrl', S.admin, { pwaUrl: '' }));
+  ok(env.api('auth.forgot', '', { email: 'admin@moe.edu.my' }));
+  assert.ok(env.outbox[env.outbox.length - 1].body.indexOf('/exec?action=reset&token=') >= 0);
+});
+
 test('Action tidak dikenali ditolak', () => {
   err(env.api('constructor', '', {}), 'BAD_ACTION');
   err(env.api('__proto__', '', {}), 'BAD_ACTION');

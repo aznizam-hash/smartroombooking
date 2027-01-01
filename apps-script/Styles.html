@@ -389,4 +389,10 @@ html[data-theme="dark"] .step.done { background: var(--mint); }
   .slip td:first-child { width: 160px; color: #444; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+/* PWA */
+#offline-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 300; background: var(--warn-bg, #fff4d6); color: var(--warn, #7a5200); text-align: center; font-size: .85rem; font-weight: 600; padding: calc(.45rem + env(safe-area-inset-top)) 1rem .45rem; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+.auth-foot [data-install-slot] { margin-bottom: .5rem; }
+.auth-foot [data-install-slot]:empty { display: none; }
+.auth-foot .muted { color: rgba(255,255,255,.78); }
+.auth-foot .btn.ghost { color: #fff; border-color: rgba(255,255,255,.35); background: transparent; }
 </style>

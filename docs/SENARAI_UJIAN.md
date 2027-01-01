@@ -44,6 +44,19 @@ Legenda:
 | 35 | Halang keadaan tiada ADMIN aktif | Mock ✓ |
 | 36 | Sekatan bertindih tidak disimpan selagi ada konflik; notifikasi & audit | Mock ✓ UI ✓ |
 
+## Tambahan: PWA
+
+| Ujian | Status |
+|---|---|
+| `doPost` memulangkan respons sama seperti `api()`, tolak JSON rosak | Mock ✓ |
+| URL PWA divalidasi (https sahaja), hanya ADMIN MANAGE_SCHOOL_PROFILE | Mock ✓ UI ✓ |
+| Pautan emel menghala ke PWA bila URL PWA ditetapkan | Mock ✓ UI ✓ |
+| Manifest + service worker; halaman dikawal SW | UI ✓ (Chromium) |
+| Pautan reset dibuka dalam PWA; token dibuang dari URL | UI ✓ |
+| Offline: app shell dari cache, bar offline, pulih bila dalam talian | UI ✓ |
+| Tiada pelanggaran CSP / ralat konsol | UI ✓ |
+| `fetch` ke `/exec` sebenar (CORS), pasang di iPhone/Android | Perlu uji GAS / peranti |
+
 ## Cara jalankan
 
 ```bash
@@ -54,8 +67,14 @@ node tests/run-tests.js
 node tests/ui-smoke.js screenshots
 ```
 
+```bash
+node tests/pwa-smoke.js screenshots
+```
+
 Pratonton UI tempatan (backend mock, kod setup `KOD-UJIAN-123`):
 
 ```bash
 node tests/preview-server.js 8787
 ```
+
+PWA tempatan: `http://localhost:8787/pwa/` (config.js dihala ke `/exec` mock).

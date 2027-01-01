@@ -9,7 +9,10 @@ Satu sekolah = satu salinan = satu database = satu deployment.
 | Laluan | Isi |
 |---|---|
 | `apps-script/` | Kod untuk projek Apps Script (salin ke editor atau `clasp push`) |
+| `pwa/` | Frontend PWA (dijana, untuk GitHub Pages). Sekolah ubah `pwa/config.js` sahaja |
+| `tools/build-pwa.js` | Jana `pwa/` daripada frontend Apps Script |
 | `docs/PANDUAN_PEMASANGAN.md` | Langkah pasang untuk sekolah |
+| `docs/PANDUAN_PWA.md` | Pasang versi PWA (boleh dipasang di telefon) |
 | `docs/KEPUTUSAN_DAN_ANDAIAN.md` | Keputusan Lampiran A dan andaian pelaksanaan |
 | `docs/SENARAI_UJIAN.md` | Status 36 ujian penerimaan |
 | `tests/` | Mock Apps Script, ujian backend, pelayan pratonton, ujian UI |
@@ -30,7 +33,7 @@ Satu sekolah = satu salinan = satu database = satu deployment.
 | `Blocks.gs` | Sekatan dan pembatalan pukal |
 | `Notifications.gs` | In-app + emel, kuota, ringkasan |
 | `Dashboard.gs`, `Reports.gs`, `Audit.gs`, `Backup.gs`, `Settings.gs`, `Files.gs` | Modul masing-masing |
-| `Main.gs` | `doGet`, `api` (router dengan semakan akses) |
+| `Main.gs` | `doGet`, `doPost` (API JSON untuk PWA), `api` (router dengan semakan akses) |
 | `Index.html`, `Styles.html`, `Js*.html` | Frontend SPA (vanilla JS) |
 
 ## Ujian
@@ -39,4 +42,16 @@ Satu sekolah = satu salinan = satu database = satu deployment.
 node tests/run-tests.js
 ```
 
-Keputusan semasa: 48 ujian backend lulus; ujian asap UI (telefon, tablet, desktop) lulus. Beberapa perkara masih perlu diuji dalam Apps Script sebenar — lihat `docs/SENARAI_UJIAN.md`.
+```bash
+node tests/ui-smoke.js screenshots
+```
+
+```bash
+node tests/pwa-smoke.js screenshots
+```
+
+```bash
+node tools/build-pwa.js --check
+```
+
+Keputusan semasa: 50 ujian backend lulus; ujian asap UI (telefon, tablet, desktop) dan PWA (manifest, service worker, offline, pautan emel) lulus. Beberapa perkara masih perlu diuji dalam Apps Script sebenar — lihat `docs/SENARAI_UJIAN.md`.

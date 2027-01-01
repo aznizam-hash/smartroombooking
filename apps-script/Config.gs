@@ -12,11 +12,12 @@
 
 const APP = {
   SYSTEM_NAME: 'SMART ROOM BOOKING',
-  VERSION: '1.0.0',
+  VERSION: '1.1.0',
   TIMEZONE: 'Asia/Kuala_Lumpur',
 
   // Waktu dan slot (Seksyen 5.3, 8.1)
   SLOT_MINUTES: 30,
+  MAX_POST_CHARS: 8 * 1024 * 1024,
   DEFAULT_START: '07:30',
   DEFAULT_END: '18:00',
   LATEST_END: '23:30', // tempahan tidak boleh merentasi tengah malam

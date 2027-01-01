@@ -31,6 +31,14 @@ Dokumen ini merekod keputusan yang dibuat semasa pembinaan berdasarkan spec v1.3
 - **Mod gelap:** ikut tetapan peranti; boleh ditukar (disimpan dalam sessionStorage sahaja).
 - **Paparan slot ditempah:** semua pengguna nampak nama program; hanya ADMIN nampak nama pemohon.
 
+## PWA
+
+- Frontend PWA dihoskan berasingan (GitHub Pages) dan memanggil `doPost` kerana HtmlService tidak menyokong service worker/manifest. UI `/exec` kekal sebagai sandaran.
+- Satu sumber kod frontend: `pwa/` dijana oleh `tools/build-pwa.js`.
+- Offline: app shell sahaja. Tiada data dicache dalam peranti; tempahan memerlukan internet.
+- Sesi kekal dalam `sessionStorage` (Seksyen 3), jadi menutup aplikasi yang dipasang = log keluar. Boleh ditukar kepada `localStorage` jika sekolah mahu kekal log masuk, dengan risiko peranti dikongsi.
+- `SETTINGS.PwaUrl`: jika diisi, pautan emel ke PWA. Hanya `https://`, tanpa query.
+
 ## Perkara yang perlu disahkan dalam Apps Script sebenar
 
 Kod diuji dengan mock Node.js (48 ujian backend) dan ujian UI Playwright. Perkara berikut **belum** diuji dalam persekitaran Google sebenar:
@@ -43,3 +51,4 @@ Kod diuji dengan mock Node.js (48 ujian backend) dan ujian UI Playwright. Perkar
 6. Trigger harian `atHour(0)` — Google menjalankannya dalam julat 00:00–01:00, bukan tepat 12:00.
 7. Konflik tempahan serentak sebenar (LockService) — logik betul, tetapi ujian serentak perlu dibuat dengan dua peranti.
 8. Had kuota MailApp untuk akaun sekolah anda.
+9. PWA: `fetch` dari GitHub Pages ke `/exec` (CORS selepas redirect) dan muat naik gambar melalui `doPost`.

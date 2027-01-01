@@ -48,7 +48,8 @@ function getPublicConfig_() {
     nowHm: nowHm_(),
     slotMinutes: APP.SLOT_MINUTES,
     passwordMin: APP.PASSWORD_MIN_LENGTH,
-    maintenance: isMaintenance_()
+    maintenance: isMaintenance_(),
+    pwaUrl: done ? getSetting_('PwaUrl', '') : ''
   };
   if (!done) {
     out.setupCodeConfigured = !!props_().getProperty('SETUP_CODE');
@@ -79,6 +80,8 @@ function settingsGet_(p, ctx) {
     slotMinutes: APP.SLOT_MINUTES,
     allowedDomains: allowedDomains_().join(', '),
     resetMinutes: resetTokenMinutes_(),
+    pwaUrl: getSetting_('PwaUrl', ''),
+    webAppUrl: webAppUrl_(),
     lastBackupAt: m.LastBackupAt || '',
     lastBackupStatus: m.LastBackupStatus || '',
     systemVersion: m.SystemVersion || APP.VERSION,
@@ -149,6 +152,24 @@ function settingsUpdateResetMinutes_(p, ctx) {
   setSetting_('ResetTokenMinutes', v, ctx.user.UserID);
   audit_(ctx.user, 'SETTINGS_UPDATED', 'SETTINGS', 'ResetTokenMinutes', old + ' → ' + v + ' minit');
   return { resetMinutes: v };
+}
+
+/** URL PWA (kosong = guna URL Web App). Mesti https, tanpa query/hash. */
+function normalizePwaUrl_(v) {
+  v = String(v || '').trim();
+  if (!v) return '';
+  if (v.length > 300 || !/^https:\/\/[a-z0-9.-]+(:\d+)?(\/[A-Za-z0-9._~\/-]*)?$/i.test(v)) {
+    throw appError_('URL PWA tidak sah. Contoh: https://sekolah.github.io/smartroombooking/', 'VALIDATION');
+  }
+  return v;
+}
+
+function settingsUpdatePwaUrl_(p, ctx) {
+  const v = normalizePwaUrl_(p.pwaUrl);
+  const old = getSetting_('PwaUrl', '');
+  setSetting_('PwaUrl', v, ctx.user.UserID);
+  audit_(ctx.user, 'SETTINGS_UPDATED', 'SETTINGS', 'PwaUrl', (old || '-') + ' → ' + (v || '-'));
+  return { pwaUrl: v };
 }
 
 function healthCheckApi_(p, ctx) {

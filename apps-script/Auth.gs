@@ -205,6 +205,14 @@ function acceptInvite_(p) {
 }
 
 /** Semakan token untuk doGet (tidak menggunakan token). */
+/** Versi API untuk PWA (halaman PWA tidak dijana server, jadi semak token melalui API). */
+function tokenPreviewApi_(p) {
+  const action = ['verify', 'reset', 'invite'].indexOf(String(p.action)) >= 0 ? String(p.action) : '';
+  if (!action) throw appError_('Permintaan tidak sah.', 'VALIDATION');
+  rateGuard_('preview:global', 300, 3600, MSG.BUSY);
+  return tokenPreview_(action, String(p.token || '').slice(0, 128));
+}
+
 function tokenPreview_(action, raw) {
   const type = action === 'reset' ? TOKEN_TYPES.RESET : action === 'invite' ? TOKEN_TYPES.INVITE : TOKEN_TYPES.VERIFY;
   if (!isSetupCompleted_()) return { valid: false, message: MSG.SETUP_INCOMPLETE };
