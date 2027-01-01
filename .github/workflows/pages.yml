@@ -1,5 +1,6 @@
-# Uji backend, pastikan pwa/ terkini, kemudian deploy pwa/ ke GitHub Pages.
-# Aktifkan sekali: Settings > Pages > Build and deployment > Source: GitHub Actions.
+# Setiap push: uji backend dan pastikan pwa/ terkini.
+# Deploy ke GitHub Pages HANYA secara manual: tab Actions > "PWA ke GitHub Pages" > Run workflow.
+# Sebelum deploy kali pertama: Settings > Pages > Build and deployment > Source: GitHub Actions.
 name: PWA ke GitHub Pages
 
 on:
@@ -29,7 +30,7 @@ jobs:
 
   deploy:
     needs: test
-    if: github.ref_name == github.event.repository.default_branch
+    if: github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     environment:
       name: github-pages

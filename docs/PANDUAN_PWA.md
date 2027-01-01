@@ -35,7 +35,7 @@ Ini satu-satunya fail yang perlu diubah.
 1. Fork/salin repo ini ke akaun GitHub sekolah.
 2. Edit `pwa/config.js` (langkah 2) dan commit ke default branch.
 3. **Settings > Pages > Build and deployment > Source: GitHub Actions**.
-4. Workflow `PWA ke GitHub Pages` akan uji dan deploy. URL: `https://<akaun>.github.io/<repo>/`.
+4. Tab **Actions** > **PWA ke GitHub Pages** > **Run workflow** (pilih default branch). Deploy hanya berlaku bila butang ini ditekan; setiap push cuma menjalankan ujian. URL: `https://<akaun>.github.io/<repo>/`.
 
 **Pilihan B — hosting statik lain** (Netlify, Cloudflare Pages, pelayan sekolah)
 Muat naik kandungan folder `pwa/` sahaja. Wajib HTTPS.
@@ -63,7 +63,7 @@ Frontend PWA **dijana** daripada `apps-script/Styles.html` dan `Js*.html`:
 ```bash
 node tools/build-pwa.js
 ```
-Jangan ubah `pwa/app.js`, `pwa/app.css` atau `pwa/index.html` secara manual. Workflow CI gagal jika `pwa/` tidak sepadan dengan sumber (`--check`). Versi service worker bertukar automatik, jadi pengguna dapat versi baharu pada pembukaan seterusnya.
+Jangan ubah `pwa/app.js`, `pwa/app.css` atau `pwa/index.html` secara manual. Workflow CI gagal jika `pwa/` tidak sepadan dengan sumber (`--check`). Selepas ubah frontend, jalankan semula **Run workflow** untuk deploy versi baharu. Versi service worker bertukar automatik, jadi pengguna dapat versi baharu pada pembukaan seterusnya.
 
 Jika backend (`.gs`) berubah, deploy semula Web App seperti biasa (Manage deployments > New version). URL `/exec` kekal, jadi `config.js` tidak perlu diubah.
 
